@@ -123,18 +123,17 @@ def test_dashboard_text_never_calls_an_unsupported_view_low_confidence_or_0_perc
     assert t["raw_coverage"] > 0.9 and t["coverage"] == 0.0 and 0.0 < t["threshold_coverage"] < 1.0
 
 
-def test_app_summary_does_not_say_zero_percent_found_for_an_unsupported_view(unsupported_run, tmp_path):
+def test_app_summary_does_not_say_zero_percent_found_for_an_unsupported_view(unsupported_run):
+    from hamstersense.dashboard import lite
+
     run, _, _ = unsupported_run
-    app = A.App(tmp_path / "r", {"repo_ref": "", "commit": "c" * 40, "expected_commit": ""}, gpu={"cuda_available": False, "gpu": None, "torch_error": None, "guidance": ""})
-    app.result = {"warnings": []}
-
-    class S:  # settings stand-in: only the fields the summary reads
-        demo_mode, camera_view = False, "handheld"
-
-    html = app.summary_html(run, S, None)
-    assert "not marked valid" in html and "not about low confidence" in html and "1 · Raw detection" in html and "3 · Supported view" in html
-    assert "<b>No</b>" in html and "Not evaluated" in html and "Landmarks found" not in html and "never confidently enough" not in html
-    assert "Exploratory only" in html and "not valid measurements" in html
+    head = lite.summary_html(run, "en", False, False, None)
+    tiles = lite.tiles_html(run, "en")
+    assert "not marked valid" in head and "not low confidence" in head and "Exploratory only" in head and "not valid measurements" in head
+    assert "Raw detection" in tiles and "Supported view" in tiles and ">No<" in tiles and "Not evaluated" in tiles and "exploratory" in tiles
+    assert "Landmarks found" not in head + tiles and "never confidently enough" not in head + tiles
+    it = lite.summary_html(run, "it", False, False, None) + lite.tiles_html(run, "it")
+    assert "non sono validi" in it and "Rilevamento grezzo" in it and "Vista supportata" in it and ">No<" in it and "Non valutata" in it
 
 
 # ------------------------------------------------------------------ raw overlays, best frame, videos

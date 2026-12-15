@@ -14,26 +14,35 @@ REPO = Path(__file__).resolve().parents[2]
 
 
 def kernel_cell(root: Path, mode: str = "blob", clip: Path | None = None) -> str:
-    """Code of the one notebook cell the server executes: builds the real App with a pixel-based stand-in model (no DeepLabCut).
+    """Code of the one notebook cell the server executes: builds the real App with a synthetic stand-in model (no DeepLabCut).
 
-    modes: "blob" (standard ipywidgets picker is primary), "native-ok" / "native-fail" / "native-cancel" (Colab-style native picker replaced by a fake).
+    ``mode`` is "+"-joined tokens: blob (standard ipywidgets picker is primary) | native-ok | native-fail | native-cancel (a fake of Colab's native picker),
+    slow (the stand-in model waits 6 s so the Processing screen can be looked at), it (the language detector answers 'it-IT'),
+    fail-once (the representative frame and the report fail the first time they are drawn, after a successful analysis), dl (real browser downloads).
     """
+    t = set(mode.split("+"))
     patch = ""
-    if mode == "dash-fail-once":  # the dashboard fails the first time it is drawn (after a successful analysis), then works
-        patch = ("import hamstersense.dashboard.widgets as _W\n_orig = _W.build_dashboard\n_n = {'n': 0}\n"
-                 "def _flaky(*a, **k):\n    _n['n'] += 1\n    if _n['n'] == 1:\n        raise RuntimeError('simulated dashboard rendering failure')\n    return _orig(*a, **k)\n"
-                 "_W.build_dashboard = _flaky\n")
-        mode = "blob"
-    native = {"blob": "None", "native-ok": f"lambda: ('phone.mp4', open({str(clip)!r}, 'rb').read())", "native-fail": "_boom", "native-cancel": "lambda: None"}[mode]
+    if "fail-once" in t:
+        patch = ("import hamstersense.dashboard.lite as _L\n_n = {'frame': 0, 'report': 0}\n_of, _or = _L.frame_card_html, _L.report_html\n"
+                 "def _flaky_frame(*a, **k):\n    _n['frame'] += 1\n    if _n['frame'] == 1:\n        raise RuntimeError('simulated frame rendering failure')\n    return _of(*a, **k)\n"
+                 "def _flaky_report(*a, **k):\n    _n['report'] += 1\n    if _n['report'] == 1:\n        raise RuntimeError('simulated report rendering failure')\n    return _or(*a, **k)\n"
+                 "_L.frame_card_html, _L.report_html = _flaky_frame, _flaky_report\n")
+    native = "None"
+    for k, v in {"native-ok": f"lambda: ('phone.mp4', open({str(clip)!r}, 'rb').read())", "native-fail": "_boom", "native-cancel": "lambda: None"}.items():
+        if k in t:
+            native = v
+    use_native = any(k.startswith("native") for k in t)
+    delay = 6.0 if "slow" in t else 0.0
+    lang = "language_detector=lambda: 'it-IT'," if "it" in t else ""
     return (
         "import sys\n"
-        f"sys.path[:0] = [{str(REPO / 'src')!r}, {str(REPO / 'tests')!r}]\n"
-        "from test_app import _BlobAdapter\n"
+        f"sys.path[:0] = [{str(REPO / 'src')!r}, {str(REPO / 'tests')!r}, {str(REPO / 'tests' / 'browser')!r}]\n"
+        "from stand_in import VisualAdapter\n"
         "from hamstersense import app as A\n"
         + patch +
         "def _boom():\n    raise RuntimeError('simulated: the Colab file chooser is not available')\n"
-        f"APP = A.launch(root={str(root)!r}, repo_ref='test', commit='c'*40, expected_commit='c'*40, adapter_factory=lambda s, g: _BlobAdapter(),\n"
-        f"               native_uploader={native}, use_native_upload={mode != 'blob'})\n"
+        f"APP = A.launch(root={str(root)!r}, repo_ref='test', commit='c'*40, expected_commit='c'*40, adapter_factory=lambda s, g: VisualAdapter({delay}),\n"
+        f"               native_uploader={native}, use_native_upload={use_native}, {lang})\n"
     )
 
 
@@ -70,3 +79,55 @@ class Voila:
             self.proc.wait(10)
         except Exception:  # noqa: BLE001
             self.proc.kill()
+
+
+# ------------------------------------------------------------------ shared browser helpers (tests and the screenshot script)
+LOAD_MS = 90_000
+RE_PICK = r"Choose a video|Scegli un video"
+
+
+def constrain(page, outer_px: int | None) -> None:
+    """Make the app's outer box ``outer_px`` wide, as inside Colab's narrower cells (the viewport stays as it is). None = unconstrained."""
+    page.evaluate("(w) => { let s = document.getElementById('hs-test-width'); if (!s) { s = document.createElement('style'); s.id = 'hs-test-width'; document.head.appendChild(s); }"
+                  " s.textContent = w ? '.hs-app{width:' + w + 'px !important;max-width:' + w + 'px !important;margin:0 auto !important}' : ''; }", outer_px)
+    page.wait_for_timeout(200)
+
+
+def open_page(browser, url, width, theme="light", height=900, mobile=None):
+    mobile = (width < 700) if mobile is None else mobile
+    ctx = browser.new_context(viewport={"width": width, "height": height}, device_scale_factor=2 if mobile else 1, is_mobile=mobile, has_touch=mobile, color_scheme=theme)
+    page = ctx.new_page()
+    page.errors = []
+    page.on("pageerror", lambda e: page.errors.append(str(e)))
+    page.goto(url + ("?theme=dark" if theme == "dark" else ""))
+    page.wait_for_selector(".hs-app .hs-brandname", timeout=LOAD_MS)
+    page.wait_for_timeout(500)
+    return ctx, page
+
+
+def choose_answers(page, view_index=1):
+    """Fill the three mandatory answers through the real controls (dropdown option 1 = fixed camera straight down)."""
+    page.locator(".hs-app select").nth(0).select_option(index=view_index)
+    page.locator(".hs-app select").nth(1).select_option(index=1)
+    page.locator(".hs-app .widget-checkbox input[type=checkbox]").first.check()
+    page.wait_for_timeout(300)
+
+
+def pick_file(page, path, name=RE_PICK):
+    import re
+
+    with page.expect_file_chooser() as fc:
+        page.get_by_role("button", name=re.compile(name)).first.click()
+    fc.value.set_files(str(path))
+
+
+def wait_results(page, timeout=120_000):
+    page.wait_for_selector(".hs-app .hs-tiles", timeout=timeout)
+    page.wait_for_timeout(600)
+
+
+def open_all_sections(page):
+    for b in page.locator(".hs-app button.hs-disc").all():
+        if "hs-open" not in (b.get_attribute("class") or ""):
+            b.click()
+            page.wait_for_timeout(250)
