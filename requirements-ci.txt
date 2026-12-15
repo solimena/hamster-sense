@@ -1,0 +1,5 @@
+# Exact versions used for the CI test run (CPU only, no model stack).
+numpy==2.5.3
+opencv-python-headless==5.0.0.93
+pytest==9.1.1
+pandas==3.0.5  # only for the DeepLabCut result-format fixture test

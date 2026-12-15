@@ -1,0 +1,60 @@
+"""Versioned record definitions shared by exports and the evaluator."""
+
+from __future__ import annotations
+
+SCHEMA_VERSION = "1.0"
+
+POSE_COLUMNS = [
+    "schema_version",
+    "session_id",
+    "frame_index",
+    "timestamp_s",
+    "landmark",
+    "x_px",
+    "y_px",
+    "confidence",
+    "status",
+    "valid",
+    "model_id",
+]
+
+QUALITY_COLUMNS = [
+    "schema_version",
+    "session_id",
+    "frame_index",
+    "timestamp_s",
+    "blur_laplacian_var",
+    "blur",
+    "mean_luminance",
+    "light",
+    "camera_movement",
+    "occlusion",
+    "out_of_frame",
+    "view",
+]
+
+# Per-point status values (pose CSV).
+STATUS_OK = "ok"  # coordinates present, confidence >= threshold, supported view
+STATUS_LOW_CONFIDENCE = "low_confidence"  # coordinates retained raw, valid=false
+STATUS_MISSING = "missing"  # model returned no coordinate for this landmark
+STATUS_NO_DETECTION = "no_detection"  # model returned nothing for the frame
+STATUS_UNSUPPORTED_VIEW = "unsupported_view"  # raw retained, valid=false
+STATUS_NOT_PROCESSED = "not_processed"  # frame absent from model output
+
+# Quality flag values.
+Q_OK = "ok"
+Q_FLAGGED = "flagged"
+Q_UNKNOWN = "unknown"  # check not implemented or not determinable: NEVER a pass
+Q_UNSUPPORTED = "unsupported"
+
+SUPPORTED_VIEWS = ("top_down_fixed",)
+DECLARABLE_VIEWS = ("top_down_fixed", "side_fixed", "handheld", "multi_level", "unknown")
+
+LIMITATIONS = [
+    "Research prototype; not a diagnostic or veterinary tool.",
+    "No health, pain, activity or normality inference is produced; missing or occluded data are unknown, not inactivity.",
+    "Confidence values are raw model scores, not calibrated probabilities.",
+    "Coordinates are pixels, origin top-left of the orientation-corrected frame; no physical units without calibration.",
+    "Quality checks other than blur and luminance are not implemented in v0.1 and are reported as unknown.",
+    "Transfer of mouse-trained models to dwarf hamsters is unvalidated until docs/VALIDATION.md evaluation is completed.",
+]

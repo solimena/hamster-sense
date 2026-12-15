@@ -1,0 +1,143 @@
+"""Command line entry point: ``hamstersense`` or ``python -m hamstersense``."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+from hamstersense.io.video import VideoError
+from hamstersense.pipeline import DEFAULT_CONFIDENCE_THRESHOLD, run_pipeline
+from hamstersense.pose.protocol import AdapterUnavailable
+from hamstersense.schema import DECLARABLE_VIEWS
+
+EXIT_OK, EXIT_INPUT, EXIT_ADAPTER = 0, 2, 3
+
+
+def _adapter(name: str, device: str, allow_untested: bool):
+    if name == "synthetic":
+        from hamstersense.pose.synthetic import SyntheticAdapter
+
+        return SyntheticAdapter()
+    from hamstersense.pose.dlc import DLCSuperAnimalTopViewMouse
+
+    return DLCSuperAnimalTopViewMouse(device=device, allow_untested_version=allow_untested)
+
+
+def _cmd_run(a) -> int:
+    try:
+        meta = run_pipeline(
+            a.video, a.out, _adapter(a.adapter, a.device, a.allow_untested_dlc_version),
+            camera_view=a.camera_view, session_id=a.session_id, confidence_threshold=a.confidence_threshold,
+            review_frames_n=a.review_frames,
+        )  # fmt: skip
+    except VideoError as e:
+        print(f"error: invalid input video: {e}", file=sys.stderr)
+        return EXIT_INPUT
+    except AdapterUnavailable as e:
+        print(f"error: pose adapter unavailable: {e}", file=sys.stderr)
+        return EXIT_ADAPTER
+    print(json.dumps({"session_id": meta["session_id"], "out": str(a.out), "model": meta["model"]["model_id"],
+                      "is_scientific_inference": meta["model"]["is_scientific_inference"]}))  # fmt: skip
+    return EXIT_OK
+
+
+def _cmd_synthetic(a) -> int:
+    from hamstersense.pose.synthetic import SyntheticAdapter, SyntheticSpec, write_synthetic_video
+
+    out = Path(a.out)
+    vid = write_synthetic_video(out / "synthetic_clip.mp4", SyntheticSpec(seed=a.seed))
+    run_pipeline(vid, out / "run", SyntheticAdapter(), camera_view="top_down_fixed",
+                 session_id="synthetic-demo", seed=a.seed)  # fmt: skip
+    print(f"synthetic demo written to {out / 'run'} (NOT a measurement of any animal)")
+    return EXIT_OK
+
+
+def _cmd_template(a) -> int:
+    from hamstersense.validation.annotations import read_review_index, write_template
+
+    n = write_template(a.out, a.session_id, read_review_index(a.review_index), a.split)
+    print(f"wrote {n} empty annotation rows to {a.out}")
+    return EXIT_OK
+
+
+def _cmd_evaluate(a) -> int:
+    from hamstersense.validation.evaluate import evaluate, to_markdown
+    from hamstersense.report.exports import write_json
+
+    try:
+        rep = evaluate(a.annotations, a.predictions, a.mapping, a.accept_threshold, a.within_norm, a.data_origin)
+    except (ValueError, OSError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return EXIT_INPUT
+    out = Path(a.out)
+    out.mkdir(parents=True, exist_ok=True)
+    write_json(out / "evaluation.json", rep)
+    (out / "evaluation.md").write_text(to_markdown(rep))
+    print(f"status: {rep['status']}  (see {out / 'evaluation.md'})")
+    return EXIT_OK
+
+
+def _cmd_check(a) -> int:
+    from hamstersense.pose.dlc import check_upstream_api
+
+    try:
+        print(json.dumps(check_upstream_api(allow_untested_version=a.allow_untested_dlc_version)))
+    except AdapterUnavailable as e:
+        print(f"error: {e}", file=sys.stderr)
+        return EXIT_ADAPTER
+    return EXIT_OK
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="hamstersense", description="Pose-estimation research prototype (not a diagnostic tool).")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    r = sub.add_parser("run", help="process one clip locally (no upload)")
+    r.add_argument("--video", required=True)
+    r.add_argument("--out", required=True)
+    r.add_argument("--adapter", choices=["synthetic", "dlc-superanimal-topviewmouse"], required=True)
+    r.add_argument("--camera-view", choices=DECLARABLE_VIEWS, default="unknown")
+    r.add_argument("--session-id")
+    r.add_argument("--confidence-threshold", type=float, default=DEFAULT_CONFIDENCE_THRESHOLD)
+    r.add_argument("--review-frames", type=int, default=20)
+    r.add_argument("--device", default="auto")
+    r.add_argument("--allow-untested-dlc-version", action="store_true")
+    r.set_defaults(fn=_cmd_run)
+
+    s = sub.add_parser("synthetic-demo", help="generate a synthetic clip and run the pipeline on it")
+    s.add_argument("--out", required=True)
+    s.add_argument("--seed", type=int, default=0)
+    s.set_defaults(fn=_cmd_synthetic)
+
+    t = sub.add_parser("annotation-template", help="empty annotation CSV for the selected review frames")
+    t.add_argument("--review-index", required=True, help="review_frames/index.csv from a run")
+    t.add_argument("--session-id", required=True)
+    t.add_argument("--split", choices=["tuning", "heldout", ""], default="")
+    t.add_argument("--out", required=True)
+    t.set_defaults(fn=_cmd_template)
+
+    e = sub.add_parser("evaluate", help="compare pose.csv with manual annotations")
+    e.add_argument("--predictions", nargs="+", required=True)
+    e.add_argument("--annotations", help="omit to get a NOT_EVALUATED report")
+    e.add_argument("--mapping", choices=["synthetic", "dlc-topviewmouse"], required=True)
+    e.add_argument("--accept-threshold", type=float, help="confidence threshold chosen on tuning clips only")
+    e.add_argument("--within-norm", type=float, default=0.10)
+    e.add_argument("--data-origin", default="unspecified")
+    e.add_argument("--out", required=True)
+    e.set_defaults(fn=_cmd_evaluate)
+
+    c = sub.add_parser("check-upstream", help="verify installed deeplabcut against the tested API")
+    c.add_argument("--allow-untested-dlc-version", action="store_true")
+    c.set_defaults(fn=_cmd_check)
+    return p
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    return args.fn(args)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

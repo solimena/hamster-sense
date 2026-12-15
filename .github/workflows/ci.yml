@@ -1,0 +1,24 @@
+name: ci
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install pinned CPU-only test dependencies (no deeplabcut, no model stack)
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-ci.txt
+          pip install --no-deps -e .
+      - name: Run deterministic synthetic tests (no network, no model downloads)
+        run: python -m pytest -q
+      - name: Synthetic end-to-end CLI run
+        run: python -m hamstersense synthetic-demo --out "$RUNNER_TEMP/demo"
