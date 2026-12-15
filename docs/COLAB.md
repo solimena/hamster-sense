@@ -1,78 +1,55 @@
-# Using HamsterSense in Google Colab (primary interface, v0.1)
+# Using HamsterSense in Google Colab (v0.1)
 
-Research prototype, **not a diagnostic tool**. No health, pain, activity or behaviour interpretation. Missing or occluded points are unknown,
-not inactivity. **No scientific validation is claimed.**
+Research prototype, **not a diagnostic tool**: no health, pain, activity or behaviour interpretation; missing or occluded points are unknown, not
+inactivity; **no scientific validation is claimed**.
 
-**Status of this workflow:** the notebook and its helper code are tested with synthetic data (CI, CPU) and a *dry execution*
-(no Colab, no GPU, no model, Colab upload stubbed; see `docs/TESTING.md`). **It has not been run in Colab, on a GPU, or with the real model.**
-The first real run is yours to do and to record.
+**Status:** the notebook and app are tested with synthetic data (CI, CPU) and by a *dry execution* (git/pip faked, no Colab, no GPU, no model). **It has not been run in Colab, on a GPU or with the real model.**
+Things that can only be learned in Colab (install time and any package conflicts, widget rendering, upload behaviour for large files, the ffmpeg version) are unverified; see `docs/TESTING.md`.
 
-[Open in Colab](https://colab.research.google.com/github/solimena/hamster-sense/blob/feat/hs-001-pose-poc/notebooks/01_pose_poc.ipynb)
-(development branch; after merge use the pinned link below).
+## The journey (`notebooks/01_pose_poc.ipynb`)
+1. Open the notebook in Colab (it connects when you run a cell).
+2. Press **▶** on the single cell. Its code is hidden. It downloads the reviewed code version, installs everything, detects the GPU and shows the app.
+3. Answer **how the video was filmed**, tick the **upload confirmation**, choose **how you may use the model**, then **Choose a video**.
+4. Processing starts by itself; a progress bar says what is happening.
+5. The **results appear in the same place**; nothing else to run. Report and ZIP downloads are optional buttons below the results.
 
-## What you do (no code, no shell)
-1. Open the notebook. **Runtime > Change runtime type > T4 GPU** (the real model is slow on CPU).
-2. Fill in the form in cell 1:
-   - **Demo mode**: runs everything on a built-in synthetic clip with a synthetic stand-in model. No upload, no weights. It tests the software, not an animal.
-   - **Camera view**: you declare it (never inferred). Only `top_down_fixed` produces valid keypoints; other views keep raw values marked not valid.
-   - **Session ID**: letters, digits, `. _ -`; no personal data.
-   - **Weights authorization** and the **hosted processing** checkbox (both required for the real model; see below).
-   - Pipeline threshold, the dashboard's starting view threshold, number of independent frames, optional report/ZIP choices.
-3. **Runtime > Run all.** When the upload cell asks, pick one `.mp4`/`.mov` file (upright, no rotation metadata).
-4. Read the dashboard (cell 6). Download the annotation tool (cell 7) if you want to measure accuracy. Report and ZIP downloads come from cell 9.
+"Try a demo" runs the whole thing on a synthetic clip with a stand-in model (no upload, no weights, no permissions needed). It tests the software, not an animal.
 
-Any failure stops the notebook with a plain-language message and leaves no stale results (outputs of an earlier run are deleted before a new one starts).
+## What you are asked, and why
+- **Camera view** (never assumed): landmarks are only marked valid for a fixed camera looking straight down. For other views the positions are shown but marked not valid.
+- **Upload confirmation:** your video is processed in **Google's hosted Colab runtime** (a virtual machine hosted by Google, under your Google account and Colab's terms). Nothing goes to any other service; the real model downloads its weights from Hugging Face inside that runtime.
+- **Model licence:** the SuperAnimal-TopViewMouse weights are licensed separately ("Modified MIT": academic, non-commercial, no deliberate harm to animals; see `docs/DEPENDENCIES.md`). The model card does not say whether private or hobby use qualifies, so it is **not assumed**. You pick *academic, non-commercial* or *written permission from the licensors*; there is no other option. The choice is recorded in the provenance and is **not verified**. Without it the upload stays locked.
 
-## Where your video is processed
-The upload goes to **your Colab runtime, a virtual machine hosted by Google**. Your video is processed on Google's infrastructure under your Google account
-and Colab's terms. HamsterSense sends nothing to any other inference service; the real model downloads its weights from Hugging Face inside that runtime.
-Only upload videos you are allowed to process this way. Do not commit videos, annotations, reports or ZIP files to a repository.
+## What happens automatically
+- **Dependencies and commit:** the cell checks out the commit pinned in `REVIEWED_COMMIT` (fails if the checkout differs) and installs the package with its extras.
+- **GPU:** detected and shown; without one the app still works but warns that it will be slow.
+- **Phone videos:** MP4/MOV (and AVI, MKV, WebM, M4V, 3GP, MTS, MPG) are accepted. An upright MP4/MOV the decoder can read is analysed **as is**. Anything else (rotation metadata, other containers) is converted by ffmpeg to an upright H.264 copy at the **original resolution** (no scaling, no cropping beyond making sizes even, every frame kept, audio dropped).
+- **Coordinate provenance:** all coordinates are pixels of the *analysed* frame. `input_conversion.json` (in the run folder, the report and the ZIP) records the original file name and SHA-256, its stored size and rotation, the analysed copy's SHA-256 and size, the transform, and a 2x3 matrix mapping analysed-frame pixels back to the stored frame of your original file. The mapping was checked against ffmpeg's actual rotation for 90/180/270 degrees in tests.
+- **Safeguards of the pipeline are unchanged:** a model-independent sample of frames is declared *before* inference and its raw frames are exported (kept in the ZIP for the expert workflow); those frames are excluded from the review frames and the predicted keypoints are hidden on them in the annotated video; stale outputs are deleted before each run; a failed run leaves nothing behind; missing data is unknown, never inactivity.
+- **Errors** are shown as short plain-language messages with a collapsed "Technical details".
 
-## Model-weights license (separate from the Apache-2.0 code)
-The SuperAnimal-TopViewMouse weights use a "Modified MIT" license (academic, non-commercial, no deliberate harm to animals; see `docs/DEPENDENCIES.md`).
-The model card does **not** say whether private or hobby use qualifies, so this project does not assume it. Before any real inference you choose a basis in the form
-(`academic-noncommercial` or `licensor-written-permission`); the default `none selected` blocks real inference. The choice is **your statement**: it is recorded in
-`provenance_notebook.json` and the report, and it is **not verified** by the software.
+## The results
+A summary card (frames, how often landmarks were found, a plain-language outcome including zero detections), then tabs: overview and playback, model confidence over time (with a display-only chart threshold), detection coverage and observation status, frame quality (unknown checks stated), review frames, scientific status and limitations.
+Three things are never mixed up: *model confidence* (the model's raw score), *detection coverage* (how often a point passed the acceptance threshold) and *independently measured accuracy* (only from your own annotations; `NOT_EVALUATED` until then). The chart threshold changes only what is drawn.
 
-## What the dashboard shows
-Three things that must not be confused:
-1. **Model confidence**: the model's raw score per point and frame (not a probability, not accuracy).
-2. **Detection coverage**: share of frames with an accepted keypoint (confidence >= the pipeline threshold). Not accuracy.
-3. **Independently measured anatomical accuracy**: only from your manual annotations of the independent sample, via the evaluator. Shown as **NOT_EVALUATED** until then.
+## Optional: report and ZIP
+Buttons create them on demand. The **report** is one self-contained HTML file (charts, numbers, limitations, provenance; no video). The **ZIP** holds the analysis files, report, independent frames and annotation tool, and a `MANIFEST.json` with SHA-256 of every file; your original video is included only if you tick that under Advanced. Do not commit these files to a repository.
 
-The slider in the dashboard (**visualization threshold**) only changes what is drawn. It never changes predictions, the exported files, the pipeline acceptance threshold
-or the separate **evaluation threshold** (cell 8), and never any evaluation result. Also shown: video metadata and processing summary, detection outcome
-(including zero detections), per-landmark coverage, observation status counts (accepted / low confidence / unsupported view / invalid / missing / no detection / not processed),
-measured frame-quality statistics with the **unknown** checks listed explicitly (camera movement, occlusion, out-of-frame are not implemented), model-informed review frames
-(raw and annotated), and the scientific status with limitations. Playback uses H.264 copies (re-encoded to at most 960 px wide) made with ffmpeg; the original file is untouched.
+## Advanced (collapsed)
+Session name, acceptance threshold (written to the exports), chart threshold, number of independent check frames, random seed, number of review frames, a file path already in the runtime (e.g. Google Drive), and whether the ZIP includes your original video. The model configuration is fixed. Evaluation settings are not here: see the expert workflow.
 
-## Independent annotation
-Before inference the notebook declares a model-independent sample of frames (from the frame count only) and exports every sampled frame as a **raw PNG**
-with the source SHA-256 and frame index (`independent_frames/`, `manifest.json`). `annotation_tool.html` is a single offline file: open it in your browser, read the landmark
-definitions, click each landmark or mark it *occluded* / *not applicable*, and export a CSV in the existing annotation schema (`sample_kind=independent`).
-- The tool and the exported frames contain **no model output**. In `annotated.mp4` the predicted keypoints are **hidden** on the independent frames, and the independent frames are excluded from the model-informed review frames, so you can annotate without having seen the predictions. (An expert can reveal them with `--reveal-independent-overlays` only after annotating.)
-- Landmark definitions in the tool mirror `docs/LANDMARKS.md`, which is **proposed, not confirmed**. The software never confirms a mapping; the evaluator requires a human-signed mapping JSON.
-- Cell 8 (optional) evaluates your CSV: upload the CSV and the confirmed mapping JSON. One clip never reaches a gate (>= 3 clips and >= 60 independent frames are required); the result then stays `NOT_EVALUATED`.
-- Annotate model-informed review frames separately (`model_informed`); they are reported apart and never gated.
+## Expert workflow (`notebooks/02_expert_annotation_validation.ipynb`)
+Everything scientific lives in a separate notebook with all settings exposed: declare the independent sample, export raw frames, the offline annotation tool (never shows predictions), the evaluator (needs a human-confirmed landmark mapping; the software **never confirms a mapping**; one clip stays `NOT_EVALUATED`; >= 3 clips and >= 60 independent frames are required). The simple app's ZIP already contains the independent frames and tool for the clip you analysed.
 
-## Report and ZIP
-- **HTML report**: one self-contained file (inline plotly.js, no external requests, no original video). Contains measurements, coverage, quality statistics, charts (with a display-only threshold slider), status and limitations. Review-frame images are embedded only if ticked.
-- **ZIP**: provenance, analysis artifacts (`pose.csv`, `quality_*`, `metadata.json`, `annotated.mp4`, review frames), report, independent frames + manifest + annotation tool, and a `MANIFEST.json` with SHA-256 of every file. The original video is **excluded** unless ticked.
-
-## Reproducibility, provenance and pinning
-The setup cell clones the repository at `REPO_REF`, prints the commit, and aborts if `EXPECTED_COMMIT` is set and differs. Provenance (commit, ref, Python, platform, package versions,
-GPU, ffmpeg, all form settings, weights authorization statement) is written to `provenance_notebook.json` in the run folder and into the report and ZIP.
-The weights revision is not exposed by DeepLabCut: note the download date manually (`docs/DEPENDENCIES.md`).
-
-**Pinning a release after merge** (maintainers/users):
-1. Merge, then tag a release, e.g. `git tag v0.1.0 && git push origin v0.1.0`; copy the full commit SHA (`git rev-parse v0.1.0^{commit}`).
-2. In cell 1 set `REPO_REF = "refs/tags/v0.1.0"` and `EXPECTED_COMMIT = "<full sha>"` (change the defaults in the notebook in a follow-up commit).
-3. Replace the badge/link branch in the README and this file with the tag: `https://colab.research.google.com/github/solimena/hamster-sense/blob/v0.1.0/notebooks/01_pose_poc.ipynb`.
-During development the default ref is the reviewed pull-request ref `refs/pull/3/head`, with `EXPECTED_COMMIT` empty (the run is then marked "not pinned").
+## Pinning a release after merge
+During development the notebook pins a commit of the pull-request branch (`REVIEWED_COMMIT`, fetched via `refs/pull/3/head` as a fallback). After merging:
+1. Tag a release (`git tag v0.1.0 && git push origin v0.1.0`) and note `git rev-parse v0.1.0^{commit}`.
+2. In `notebooks/01_pose_poc.ipynb` set `REVIEWED_COMMIT` to that full SHA and `PR_REF` to `refs/tags/v0.1.0`, commit, and re-tag if you want the tag to include the notebook.
+3. Point the README's Colab link at the tag: `https://colab.research.google.com/github/solimena/hamster-sense/blob/v0.1.0/notebooks/01_pose_poc.ipynb`.
+A test checks that `REVIEWED_COMMIT` is a full SHA, an ancestor of the notebook's commit, and contains the app.
 
 ## Troubleshooting
-- *"Tick ... hosted Colab runtime"* / *"Choose a weights authorization"*: required for real inference; use demo mode to explore.
-- *No GPU detected*: Runtime > Change runtime type > T4 GPU, then Run all again.
-- *Colab asks for a restart after install*: restart the runtime and use Run all again.
-- *The video could not be used*: upload one upright `.mp4`/`.mov`; re-export phone videos that carry rotation metadata.
-- *Playback unavailable*: ffmpeg/libx264 missing; analysis files are still valid and downloadable.
+- *Setup didn't finish:* check the connection and press ▶ again; if it persists, **Runtime ▸ Restart session**, then ▶. (A package conflict after installing DeepLabCut is possible and is exactly what only a real Colab run can reveal.)
+- *No GPU found:* **Runtime ▸ Change runtime type ▸ GPU**, then ▶ again.
+- *The video could not be used:* upload one MP4/MOV; re-export from your phone if conversion fails.
+- *Playback unavailable:* ffmpeg/libx264 missing; the analysis and downloads still work.

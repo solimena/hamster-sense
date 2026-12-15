@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Callable
 
 from hamstersense.io.video import VideoError, VideoReader
-from hamstersense.media import MediaError, find_ffmpeg, transcode_h264
+from hamstersense.media import InputVideoError, MediaError, find_ffmpeg, transcode_h264
 from hamstersense.pose.dlc import AUTHORIZATION_BASES
 from hamstersense.pose.protocol import AdapterUnavailable
 from hamstersense.report.exports import write_json
@@ -129,6 +129,8 @@ def explain_error(e: BaseException) -> str:
     if isinstance(e, AdapterUnavailable):
         return ("The pose model could not be started. Check that the setup cell finished without errors, that a GPU runtime is selected (or accept slow CPU), "
                 "and that a weights-authorization basis is chosen. Nothing was analysed." + t)
+    if isinstance(e, InputVideoError):
+        return str(e)
     if isinstance(e, MediaError):
         return "The browser-playable copy of the video could not be made. The analysis files are still valid; playback is unavailable." + t
     if isinstance(e, MemoryError):
@@ -159,7 +161,7 @@ def _make_adapter(s: Settings, gpu: dict):
 
 
 def analyze(video: Path | None, work: Path, s: Settings, provenance: dict, progress: Callable[[str, float], None] | None = None,
-            adapter=None) -> dict:  # fmt: skip
+            adapter=None, input_conversion: dict | None = None) -> dict:  # fmt: skip
     """Full analysis for one clip. Order matters: the independent sample is declared and its raw frames exported BEFORE inference.
 
     `adapter` is for tests; normal use builds it from the settings. Returns paths and flags for the dashboard.
@@ -208,6 +210,11 @@ def analyze(video: Path | None, work: Path, s: Settings, provenance: dict, progr
     for f in ("pose.csv", "metadata.json", "quality_summary.json", "quality_frames.csv", "annotated.mp4"):
         if not (run_dir / f).is_file() or (run_dir / f).stat().st_mtime < t0 - 1:
             raise FileNotFoundError(f"{f} is missing or stale after the run")
+    provenance = dict(provenance)
+    if input_conversion is not None:  # coordinate provenance: analysis frame <-> the user's original file
+        conv = {k: (str(v) if isinstance(v, Path) else v) for k, v in input_conversion.items()}
+        provenance["input_conversion"] = conv
+        write_json(run_dir / "input_conversion.json", conv)
     write_json(run_dir / "provenance_notebook.json", provenance)
 
     say("playback", 0.92)
@@ -225,24 +232,35 @@ def analyze(video: Path | None, work: Path, s: Settings, provenance: dict, progr
             "warnings": warnings, "metadata": meta}  # fmt: skip
 
 
-def export_all(run_dir: Path, work: Path, s: Settings, evaluation_path: Path | None = None, video: Path | None = None) -> dict:
-    """Optional HTML report + ZIP bundle (original video only if the user ticked the box)."""
-    from hamstersense.dashboard.bundle import build_bundle
+def make_report(run_dir: Path, work: Path, s: Settings, evaluation_path: Path | None = None) -> Path:
     from hamstersense.dashboard.data import load_run
     from hamstersense.dashboard.report import build_report
 
     run = load_run(run_dir, evaluation_path)
-    report = build_report(run, Path(work) / f"hamstersense_report_{s.session_id}.html", s.view_threshold, s.report_include_review_frames)
+    return build_report(run, Path(work) / f"hamstersense_report_{s.session_id}.html", s.view_threshold, s.report_include_review_frames)
+
+
+def make_bundle(run_dir: Path, work: Path, s: Settings, evaluation_path: Path | None = None, video: Path | None = None,
+                report: Path | None = None) -> Path:  # fmt: skip
+    """ZIP of analysis artifacts (+ report if given, independent frames + tool). Original video only if the settings say so."""
+    from hamstersense.dashboard.bundle import build_bundle
+    from hamstersense.dashboard.data import load_run
+
+    run = load_run(run_dir, evaluation_path)
     extra = {}
     tool = Path(work) / "annotation_tool.html"
     if tool.is_file():
         extra["independent_frames/annotation_tool.html"] = tool
     if evaluation_path and Path(evaluation_path).is_file():
         extra["analysis_evaluation/evaluation.json"] = Path(evaluation_path)
-    bundle = build_bundle(run, Path(work) / f"hamstersense_{s.session_id}.zip", [report], Path(work) / "independent_frames",
-                          Path(work) / "independent_sample.json", extra,
-                          video if s.zip_include_original_video else None)  # fmt: skip
-    return {"report": report, "bundle": bundle}
+    return build_bundle(run, Path(work) / f"hamstersense_{s.session_id}.zip", [report] if report else [], Path(work) / "independent_frames",
+                        Path(work) / "independent_sample.json", extra, video if s.zip_include_original_video else None)  # fmt: skip
+
+
+def export_all(run_dir: Path, work: Path, s: Settings, evaluation_path: Path | None = None, video: Path | None = None) -> dict:
+    """HTML report + ZIP bundle (original video only if the user ticked the box)."""
+    report = make_report(run_dir, work, s, evaluation_path)
+    return {"report": report, "bundle": make_bundle(run_dir, work, s, evaluation_path, video, report)}
 
 
 def evaluate_uploaded(annotations: Path, mapping_json: Path, run_dir: Path, sample_path: Path, accept_threshold: float, out_dir: Path) -> dict:

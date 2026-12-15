@@ -35,7 +35,7 @@ not install it. Record the real Colab environment here after the first run.
 | deeplabcut 3.0.3 | LGPL-3.0-or-later (package metadata) | optional extra, imported at run time, not vendored |
 | plotly 7.2.0 | MIT (package metadata) | optional `notebook` extra (dashboard, report); its JavaScript bundle is inlined into the HTML report |
 | ipywidgets 8.1.9, ipython 9.19.1 | BSD-3-Clause (package metadata) | optional `notebook` extra (dashboard widgets); preinstalled in Colab |
-| ffmpeg (system binary, libx264) | LGPL/GPL depending on build | not a Python dependency and not vendored; used only to make browser-playable H.264 copies. libx264 is GPL: the binary comes from your system/Colab. If it is missing, playback is skipped and the analysis is unaffected |
+| ffmpeg + ffprobe (system binaries, libx264) | LGPL/GPL depending on build | not a Python dependency and not vendored; used to make browser-playable H.264 copies and to turn uploaded phone videos upright / convert them to MP4 (rotation read with ffprobe). libx264 is GPL: the binary comes from your system/Colab. If it is missing, playback is skipped and the analysis is unaffected |
 | numpy, opencv-python-headless, pytest, pandas | check each package's own metadata | not vendored |
 
 Keeping the layers apart: the Apache-2.0 grant does not extend to weights, datasets, DeepLabCut or any output derived from a model;

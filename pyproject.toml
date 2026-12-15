@@ -18,8 +18,8 @@ dependencies = [
 [project.optional-dependencies]
 # Heavy, optional, never installed in CI. Pinned to the release whose API was verified.
 dlc = ["deeplabcut==3.0.3"]
-notebook = ["plotly>=5.18", "ipywidgets>=8", "ipython"]  # preinstalled in Colab; used by the dashboard and HTML report
-dev = ["pytest>=8", "pandas>=2.2", "plotly>=5.18", "ipywidgets>=8", "ipython"]
+notebook = ["plotly>=5.18", "ipywidgets>=7.7", "ipython"]  # preinstalled in Colab; used by the dashboard and HTML report
+dev = ["pytest>=8", "pandas>=2.2", "plotly>=5.18", "ipywidgets>=7.7", "ipython"]
 
 [project.scripts]
 hamstersense = "hamstersense.cli:main"

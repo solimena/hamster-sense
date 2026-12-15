@@ -1,180 +1,145 @@
-"""Static and dry-execution checks of notebooks/01_pose_poc.ipynb.
+"""The default notebook (notebooks/01_pose_poc.ipynb): one hidden launch cell; static checks and a dry execution.
 
-DRY EXECUTION is not a Colab run: no Colab, no GPU, no model weights, no network, no real recording. The `google.colab`
-module is replaced by a stub; the real DeepLabCut adapter is replaced by the synthetic adapter. Whether the notebook
-works inside Colab with the real model is NOT TESTED here (docs/TESTING.md).
+Dry execution != a Colab run: git/pip are faked, the DeepLabCut model is never started, `google.colab` is absent. What happens in real Colab
+(install time, widget rendering, FileUpload behaviour with large files, ffmpeg version) is NOT TESTED here.
 """
 
 import ast
 import json
+import re
 import shutil
+import subprocess
 import sys
 import types
 from pathlib import Path
 
 import pytest
 
-NB = Path(__file__).resolve().parents[1] / "notebooks" / "01_pose_poc.ipynb"
+ROOT = Path(__file__).resolve().parents[1]
+NB = ROOT / "notebooks" / "01_pose_poc.ipynb"
 
 
 def load():
     nb = json.loads(NB.read_text())
-    code = ["".join(c["source"]) for c in nb["cells"] if c["cell_type"] == "code"]
+    code = [c for c in nb["cells"] if c["cell_type"] == "code"]
     md = "\n".join("".join(c["source"]) for c in nb["cells"] if c["cell_type"] == "markdown")
     return nb, code, md
 
 
-def test_notebook_static_properties():
+def test_notebook_is_one_hidden_launch_cell():
     nb, code, md = load()
-    assert nb["nbformat"] == 4
-    assert all(c["outputs"] == [] and c["execution_count"] is None for c in nb["cells"] if c["cell_type"] == "code")
-    for src in code:
-        ast.parse(src)  # valid Python; no shell/IPython magics
-        assert not any(line.lstrip().startswith(("!", "%")) for line in src.splitlines())
-    allsrc = "\n".join(code)
-    text = json.dumps(nb)
-    assert "EXPECTED_COMMIT" in allsrc and "refs/pull/3/head" in allsrc and "check=True" in allsrc
-    assert allsrc.count("#@param") >= 12 and "files.upload" in allsrc
-    assert "REAL RUN STATUS: PENDING" in md and "No scientific validation is claimed" in md
-    assert "signature inspection only" in md.lower() and "not runtime-tested" in md.lower()
-    assert "https://huggingface.co/mwmathis/DeepLabCutModelZoo-SuperAnimal-TopViewMouse" in md
-    assert "Apache-2.0" in md and "not** covered by the Apache license" in md
-    assert "hosted by Google" in md and "never changes the predictions" in md
-    assert "hobby use is not assumed to be allowed" in md and "docs/COLAB.md" in md
-    assert 'CAMERA_VIEW = "unknown"' in allsrc and 'WEIGHTS_AUTHORIZATION = "none selected"' in allsrc
-    assert "DEMO_MODE = False" in allsrc and "HOSTED_PROCESSING_ACK = False" in allsrc
-    assert "ZIP_INCLUDE_ORIGINAL_VIDEO = False" in allsrc and "REPORT_INCLUDE_REVIEW_FRAMES = False" in allsrc
-    assert "RUN_EVALUATION = False" in allsrc and "NOT_EVALUATED" in allsrc
-    assert "confirm" in allsrc.lower() and "NEVER confirmed automatically" in allsrc
-    assert "VIEW_THRESHOLD" in allsrc and "EVALUATION_ACCEPT_THRESHOLD" in allsrc  # separate thresholds
-    assert "raise" in code[4]  # a failed analysis stops Run All
-    assert "predictions" not in code[6].lower().replace("predicted keypoints are hidden", "")  # annotation cell shows none
-    assert "hugging" not in allsrc.lower()
+    assert len(code) == 1 and len(nb["cells"]) == 2  # intro + the single launch cell
+    cell = code[0]
+    src = "".join(cell["source"])
+    ast.parse(src)
+    assert cell["outputs"] == [] and cell["execution_count"] is None
+    assert cell["metadata"]["cellView"] == "form" and src.splitlines()[0].startswith("#@title") and '{ display-mode: "form" }' in src.splitlines()[0]  # code hidden in Colab
+    assert cell["metadata"]["jupyter"]["source_hidden"] is True
+    assert not any(line.lstrip().startswith(("!", "%")) for line in src.splitlines())
+    assert "#@param" not in src  # no form fields: nothing for the user to fill in before the app
+    assert len(src.splitlines()) < 50  # the launcher is tiny; all logic lives in the tested package
+    assert "files.upload" not in src and "import google" not in src
 
 
-def _stub_colab(monkeypatch, tmp_path, video):
-    files = types.ModuleType("google.colab.files")
-    calls = {"upload": 0, "download": []}
-
-    def upload():
-        calls["upload"] += 1
-        shutil.copy(video, Path.cwd() / "myclip.mp4")
-        side = Path(str(video) + ".synthetic.json")
-        if side.exists():  # the synthetic stand-in adapter needs its sidecar next to the final upload location
-            shutil.copy(side, Path.cwd() / "uploads" / "myclip.mp4.synthetic.json")
-        return {"myclip.mp4": b""}
-
-    files.upload = upload
-    files.download = lambda p: calls["download"].append(Path(p).name)
-    colab = types.ModuleType("google.colab")
-    colab.files = files
-    google = types.ModuleType("google")
-    google.colab = colab
-    for name, mod in (("google", google), ("google.colab", colab), ("google.colab.files", files)):
-        monkeypatch.setitem(sys.modules, name, mod)
-    return calls
+def test_launch_cell_has_no_technical_parameters():
+    _, code, md = load()
+    src = "".join(code[0]["source"])
+    for tech in ("THRESHOLD", "SEED", "SESSION_ID", "SAMPLE", "ACCEPT", "CAMERA", "AUTHORIZATION", "confidence", "hrnet", "ZIP", "REPORT"):
+        assert tech.lower() not in src.lower(), tech
+    for tech in ("threshold", "seed", "session id"):
+        assert tech not in md.lower()
+    assert "hamstersense.app" in src.replace("from hamstersense import app", "hamstersense.app") and "app.launch(" in src
 
 
-def _execute(code, ns, upto=None, skip_install=True):
-    for i, src in enumerate(code):
-        if upto is not None and i >= upto:
-            break
-        if i == 1 and skip_install:  # no git / pip in tests: keep sh() and constants only
-            head = src.split("ROOT = ")[0]
-            exec(compile(head, "<cell2-head>", "exec"), ns)
-            ns["ROOT"] = ns["TEST_ROOT"]
-            ns["COMMIT"] = "c" * 40
-            continue
-        exec(compile(src, f"<cell{i + 1}>", "exec"), ns)
+def test_launch_cell_pins_a_reviewed_commit_and_states_status_honestly():
+    _, code, md = load()
+    src = "".join(code[0]["source"])
+    sha = re.search(r'REVIEWED_COMMIT = "([0-9a-f]{40})"', src)
+    assert sha, "REVIEWED_COMMIT must be a full 40-hex commit SHA"
+    assert f'checkout", "--force", REVIEWED_COMMIT' in src and "rev-parse" in src and "does not match the reviewed version" in src
+    git = shutil.which("git")
+    if git and (ROOT / ".git").exists():
+        have = subprocess.run([git, "-C", str(ROOT), "cat-file", "-e", f"{sha.group(1)}^{{commit}}"], capture_output=True).returncode == 0
+        if not have:
+            pytest.skip("pinned commit not present in this checkout (shallow clone): pin existence NOT CHECKED")
+        # the pinned code version must contain the app the cell launches, and be an ancestor of HEAD
+        files = subprocess.run([git, "-C", str(ROOT), "ls-tree", "-r", "--name-only", sha.group(1)], capture_output=True, text=True).stdout.split()
+        assert "src/hamstersense/app.py" in files and "src/hamstersense/colab.py" in files
+        assert subprocess.run([git, "-C", str(ROOT), "merge-base", "--is-ancestor", sha.group(1), "HEAD"]).returncode == 0
+    assert "not yet run in Colab" in md and "not a health check" in md and "Google's Colab servers" in md and "Apache-2.0" in md
+    assert "expert" in md.lower() and "02_expert_annotation_validation.ipynb" in md
 
 
-def _form(code, **over):
-    s = code[0]
-    for k, v in over.items():
-        import re
-
-        s, n = re.subn(rf"^{k} = .*?(?=\s+#@param|$)", f"{k} = {v!r}", s, flags=re.M)
-        assert n == 1, k
-    return s
+def PINNED():
+    return re.search(r'REVIEWED_COMMIT = "([0-9a-f]{40})"', "".join(load()[1][0]["source"])).group(1)
 
 
-def test_demo_mode_runs_every_cell_end_to_end(monkeypatch, tmp_path):
-    _, code, _ = load()
-    calls = _stub_colab(monkeypatch, tmp_path, tmp_path / "unused.mp4")
+class _Handle:
+    def __init__(self, log):
+        self.log = log
+
+    def update(self, obj):
+        self.log.append(getattr(obj, "data", obj))
+
+
+def _dry_env(monkeypatch, tmp_path, fail=None):
+    """Run the cell with git/pip faked; shown HTML is captured instead of printed."""
+    shown = []
+    import IPython.display as ipd
+
+    def fake_display(obj=None, display_id=None, **kw):
+        shown.append(getattr(obj, "data", obj))
+        return _Handle(shown) if display_id else None
+
+    monkeypatch.setattr(ipd, "display", fake_display)
+    real_run = subprocess.run
+    calls = []
+
+    def fake_run(cmd, *a, **k):
+        cmd = [str(c) for c in cmd]
+        if cmd[0] == "git" or (len(cmd) > 2 and cmd[1:3] == ["-m", "pip"]):
+            calls.append(cmd)
+            if fail and fail in " ".join(cmd):
+                return types.SimpleNamespace(returncode=1, stdout="", stderr="simulated failure: " + fail)
+            out = PINNED() if "rev-parse" in cmd else ""
+            return types.SimpleNamespace(returncode=0, stdout=out, stderr="")
+        return real_run(cmd, *a, **k)
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
     monkeypatch.chdir(tmp_path)
-    code = [_form(code, DEMO_MODE=True, CAMERA_VIEW="top_down_fixed", SESSION_ID="demo-1")] + code[1:]
-    ns = {"TEST_ROOT": tmp_path}
-    monkeypatch.setitem(sys.modules, "plotly.io", sys.modules.get("plotly.io") or __import__("plotly.io").io)
-    _execute(code, ns)
-    run = ns["RUN"]
-    assert (run / "provenance_notebook.json").is_file() and ns["RESULT"]["annotation_tool"].is_file()
-    prov = json.loads((run / "provenance_notebook.json").read_text())
-    assert prov["commit"] == "c" * 40 and prov["settings"]["demo_mode"] is True and prov["weights_authorization"]["verified"] is False
-    assert ns["PROVENANCE"]["packages"]["hamstersense"]
-    if __import__("hamstersense.media", fromlist=["x"]).find_ffmpeg():
-        assert ns["RESULT"]["original_playback"] and ns["RESULT"]["annotated_playback"]  # H.264 copies for the browser
-    assert ns["EXPORTS"]["report"].is_file() and ns["EXPORTS"]["bundle"].is_file()
-    assert calls["upload"] == 0  # demo needs no upload
-    # the stub makes in_colab() true: the tool, raw frames, report and ZIP are offered for download; the original video is not
-    assert calls["download"] == ["annotation_tool.html", "independent_frames_raw.zip", "hamstersense_report_demo-1.html", "hamstersense_demo-1.zip"]
-    assert ns["EVALUATION_PATH"] is None  # evaluation skipped -> NOT_EVALUATED
+    return shown, calls
 
 
-def test_non_demo_flow_with_stubbed_upload_and_adapter(monkeypatch, tmp_path, synth_clip):
-    """Real-mode control flow (upload, authorization, hosted-processing ack, GPU check) with the synthetic adapter swapped in."""
+def test_launch_cell_dry_run_builds_the_app_with_provenance(monkeypatch, tmp_path):
+    shown, calls = _dry_env(monkeypatch, tmp_path)
     _, code, _ = load()
-    calls = _stub_colab(monkeypatch, tmp_path, synth_clip)
-    monkeypatch.chdir(tmp_path)
-    form = _form(code, CAMERA_VIEW="top_down_fixed", SESSION_ID="s-real", WEIGHTS_AUTHORIZATION="academic-noncommercial", HOSTED_PROCESSING_ACK=True)
-    code = [form] + code[1:]
-    from hamstersense import colab as c
-
-    monkeypatch.setattr(c, "_make_adapter", lambda s, gpu: __import__("hamstersense.pose.synthetic", fromlist=["x"]).SyntheticAdapter())
-    # check-upstream is a signature inspection of the real package: not available here, so cell 3 is exercised up to it
-    code[2] = code[2].replace("    from hamstersense.pose.dlc import check_upstream_api   # signature inspection only: not a runtime test\n    print(json.dumps(check_upstream_api(), indent=2))\n", "    pass\n")
-    ns = {"TEST_ROOT": tmp_path}
-    _execute(code, ns)
-    assert calls["upload"] == 1 and ns["VIDEO"].name == "myclip.mp4"
-    meta = json.loads((ns["RUN"] / "metadata.json").read_text())
-    assert meta["camera_view"]["declared"] == "top_down_fixed" and meta["independent_sample"]["n"] == 20
-    assert ns["colab"].gpu_status()["cuda_available"] in (True, False)
-
-
-@pytest.mark.parametrize("over,msg", [
-    ({"HOSTED_PROCESSING_ACK": False, "WEIGHTS_AUTHORIZATION": "academic-noncommercial"}, "hosted"),
-    ({"HOSTED_PROCESSING_ACK": True, "WEIGHTS_AUTHORIZATION": "none selected"}, "authorization"),
-])
-def test_settings_gate_fails_fast_before_install(over, msg):
-    _, code, _ = load()
-    with pytest.raises(AssertionError, match=msg):
-        exec(compile(_form(code, **over), "<cell1>", "exec"), {})
-
-
-def test_failed_analysis_stops_and_leaves_no_stale_outputs(monkeypatch, tmp_path):
-    _, code, _ = load()
-    _stub_colab(monkeypatch, tmp_path, tmp_path / "x.mp4")
-    monkeypatch.chdir(tmp_path)
-    (tmp_path / "bad.mp4").write_bytes(b"junk" * 20)
-    code = [_form(code, DEMO_MODE=True, SESSION_ID="demo-2", CAMERA_VIEW="top_down_fixed")] + code[1:]
-    ns = {"TEST_ROOT": tmp_path}
-    _execute(code, ns, upto=4)  # through the upload cell (demo: skipped)
-    stale = tmp_path / "work" / "demo-2" / "run"
-    stale.mkdir(parents=True, exist_ok=True)
-    (stale / "pose.csv").write_text("stale")
-    ns["VIDEO"] = tmp_path / "bad.mp4"
-    ns["SETTINGS"] = ns["colab"].Settings(camera_view="top_down_fixed", session_id="demo-2", demo_mode=False,
-                                          hosted_processing_ack=True, weights_authorization="academic-noncommercial")
-    ns["colab"]._make_adapter = lambda s, gpu: __import__("hamstersense.pose.synthetic", fromlist=["x"]).SyntheticAdapter()
-    from hamstersense.io.video import VideoError
-
-    with pytest.raises(VideoError):
-        exec(compile(code[4], "<cell5>", "exec"), ns)
-    assert not (tmp_path / "work" / "demo-2" / "run").exists()  # stale outputs are gone, nothing new written
-
-
-def test_evaluation_cell_without_flag_reports_not_evaluated(monkeypatch, tmp_path, capsys):
-    _, code, _ = load()
-    _stub_colab(monkeypatch, tmp_path, tmp_path / "x.mp4")
+    src = "".join(code[0]["source"])
+    sha = re.search(r'REVIEWED_COMMIT = "([0-9a-f]{40})"', src).group(1)
     ns = {}
-    exec(compile(code[7], "<cell8>", "exec"), ns)
-    assert "NOT_EVALUATED" in capsys.readouterr().out and ns["EVALUATION_PATH"] is None
+    exec(compile(src, "<launch-cell>", "exec"), ns)
+    app = ns["APP"]
+    assert app is not None and app.build == {"repo_ref": "refs/pull/3/head", "commit": sha, "expected_commit": sha}
+    flat = [" ".join(c) for c in calls]
+    assert any("fetch --depth 1 origin " + sha in c for c in flat) and any("checkout --force " + sha in c for c in flat)
+    assert any("pip install -q -e" in c and "[dlc,notebook]" in c for c in flat)
+    assert any("Setting things up" in str(x) for x in shown)  # the user sees what is happening while it installs
+    app.run_demo()  # then the demo works end to end
+    assert app.result is not None and app.results_shown and app.error.value == ""
+
+
+@pytest.mark.parametrize("fail", ["clone", "pip"])
+def test_setup_failure_is_a_friendly_card_not_a_traceback(monkeypatch, tmp_path, fail):
+    shown, calls = _dry_env(monkeypatch, tmp_path, fail=fail)
+    _, code, _ = load()
+    ns = {}
+    exec(compile("".join(code[0]["source"]), "<launch-cell>", "exec"), ns)
+    assert ns["APP"] is None
+    text = " ".join(str(x) for x in shown)
+    assert "Setup didn't finish" in text and "Restart session" in text and "Technical details" in text and "simulated failure" in text
+    assert "Traceback" not in text.split("<details")[0]
+
+
+def test_no_notebook_outputs_or_user_data_are_committed():
+    for p in (ROOT / "notebooks").glob("*.ipynb"):
+        nb = json.loads(p.read_text())
+        assert all(c.get("outputs", []) == [] and c.get("execution_count") is None for c in nb["cells"] if c["cell_type"] == "code"), p.name

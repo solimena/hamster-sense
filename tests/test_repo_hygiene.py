@@ -73,8 +73,8 @@ def test_docs_are_synchronized_with_the_implemented_protocol():
     val = (ROOT / "docs" / "VALIDATION.md").read_text()
     assert "20 per clip, spanning motion" not in val and "predeclared, model-independent sample" in val and "model_informed" in val
     colab = (ROOT / "docs" / "COLAB.md").read_text()
-    for needle in ("hosted by Google", "not verified", "Pinning a release after merge", "EXPECTED_COMMIT", "has not been run in Colab",
-                   "visualization threshold", "NOT_EVALUATED", "never confirms a mapping"):
+    for needle in ("hosted by Google", "not verified", "Pinning a release after merge", "REVIEWED_COMMIT", "has not been run in Colab",
+                   "chart threshold", "NOT_EVALUATED", "never confirms a mapping", "input_conversion.json", "expert workflow"):
         assert needle in colab, needle
     testing = (ROOT / "docs" / "TESTING.md").read_text()
     assert "NOT RUN" in testing and "Notebook dry execution" in testing and "Synthetic integration tests" in testing

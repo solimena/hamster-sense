@@ -9,16 +9,17 @@ from hamstersense.dashboard import data as D
 from hamstersense.schema import LIMITATIONS
 
 CSS = """
-body{font-family:system-ui,sans-serif;color:#1b1b1b;max-width:1100px;margin:0 auto;padding:12px 18px}
-h1{font-size:22px}h2{font-size:18px;border-bottom:1px solid #ccc;padding-bottom:3px;margin-top:26px}
-table{border-collapse:collapse;margin:8px 0;font-size:13px}td,th{border:1px solid #ccc;padding:3px 8px;text-align:left}
-th{background:#f0f0ee}.num{text-align:right;font-variant-numeric:tabular-nums}
-.note{background:#eef4ff;border-left:4px solid #1b6ef3;padding:6px 10px;margin:8px 0;font-size:13px}
-.warn{background:#fff3cd;border-left:4px solid #e0a800;padding:6px 10px;margin:8px 0;font-size:13px}
-.bad{background:#fde8e8;border-left:4px solid #c62828;padding:6px 10px;margin:8px 0;font-size:13px}
+body{font-family:'Inter','Segoe UI',system-ui,sans-serif;color:#2E3B2D;background:#FBF7EC;max-width:1100px;margin:0 auto;padding:12px 18px;line-height:1.45}
+h1{font-size:24px;font-weight:650}h2{font-size:18px;border-bottom:1px solid #E2DAC3;padding-bottom:4px;margin-top:28px}h3{font-size:15px}
+table{border-collapse:separate;border-spacing:0;margin:8px 0;font-size:13px;border:1px solid #E2DAC3;border-radius:12px;overflow:hidden;background:#FFFDF7}
+td,th{border-bottom:1px solid #EFE9D6;padding:5px 10px;text-align:left}th{background:#EEF3E8;color:#3E5A3C;font-weight:600}
+.num{text-align:right;font-variant-numeric:tabular-nums}
+.note{background:#EEF3E8;border-left:4px solid #7C9A7A;border-radius:10px;padding:8px 12px;margin:8px 0;font-size:13px}
+.warn{background:#F8EFD3;border-left:4px solid #D1AE55;border-radius:10px;padding:8px 12px;margin:8px 0;font-size:13px}
+.bad{background:#F7E3DC;border-left:4px solid #C0654B;border-radius:10px;padding:8px 12px;margin:8px 0;font-size:13px}
 .grid{display:flex;gap:10px;flex-wrap:wrap}.grid>div{flex:1 1 280px}
-img.rf{max-width:100%;border:1px solid #bbb}
-code{background:#f3f3f3;padding:0 3px}
+img.rf{max-width:100%;border:1px solid #E2DAC3;border-radius:10px}
+code{background:#F1ECDC;padding:0 4px;border-radius:4px}
 """
 
 
@@ -63,6 +64,12 @@ def overview_html(run: D.RunData) -> str:
         ("HamsterSense / Python", f"{o['software']['hamstersense']} / {o['software']['python']}"),
         ("Processed", f"{o['processing']['started_utc']} to {o['processing']['finished_utc']}"),
     ]
+    conv = (run.provenance or {}).get("input_conversion")
+    if conv:
+        rows.insert(2, ("Input video", f"{conv['original_file_name']} (SHA-256 {conv['original_sha256'][:16]}...), stored {conv['original_stored_size_px'][0]} x {conv['original_stored_size_px'][1]} px, "
+                        f"rotation metadata {conv['original_rotation_cw_deg']} deg"))
+        rows.insert(3, ("Analysed copy", ("converted: " + conv["transform"] + "; " + "; ".join(conv["reasons"])) if conv["converted"] else conv["transform"]))
+        rows.insert(4, ("Coordinates", "pixels of the analysed frame; mapping back to the original file is stored in input_conversion.json"))
     out = ["<h3>Video and processing summary</h3>", _table(["Item", "Value"], rows)]
     out.append("<h3>Detection outcome</h3>")
     kind = {"zero_detections": "bad", "detections_present_none_accepted": "warn"}.get(ds["outcome"], "note")
