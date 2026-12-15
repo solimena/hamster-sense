@@ -168,7 +168,7 @@ def test_evaluation_status_not_evaluated_vs_loaded(run, run_dir, tmp_path):
     p.write_text(json.dumps(fake))
     r2 = D.load_run(run_dir, p)
     assert D.evaluation_view(r2)["status"] == "GATE_NOT_MET" and "held-out below gate" in H.evaluation_html(r2)
-    assert "independently measured" in H.concepts_html().lower() and "Detection coverage" in H.concepts_html()
+    assert "independently validated" in H.concepts_html().lower() and "raw detection coverage" in H.concepts_html().lower()
 
 
 def test_review_frames_never_include_independent_sample(synth_clip, tmp_path):

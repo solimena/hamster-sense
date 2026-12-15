@@ -35,15 +35,17 @@ def build_report(run: D.RunData, out_path: str | Path, view_threshold: float = 0
         '<div class="bad"><b>Research prototype, not a diagnostic tool.</b> No health, pain, activity or behaviour interpretation is made. '
         "Missing, occluded or low-confidence observations are unknown, not inactivity. Scientific validation is not claimed.</div>",
         f'<div class="note">{esc(PRIVACY)} Report generated {gen}. Source SHA-256 <code>{esc(m["source"]["sha256"])}</code>.</div>',
+        H.view_banner_html(run),
         H.concepts_html(),
         sec("1. Video and processing summary", H.overview_html(run)),
         sec("2. Model confidence over time", f'<div class="note">{esc(D.MODEL_CONFIDENCE_NOTE)}</div><div class="note">{esc(D.VIEW_THRESHOLD_NOTE)} '
             f'Pipeline acceptance threshold used for all exports: <b>{run.pipeline_threshold}</b>.</div>' + figs[0]),
         sec("3. Detection coverage and observation status", H.coverage_html(run) + figs[2] + figs[1] + "<h3>All observations</h3>" + H.observations_html(run)),
         sec("4. Frame quality", H.quality_html(run) + figs[3]),
-        sec("5. Review frames", H.review_html(run, embed_images=include_review_frames)),
+        sec("5. Review frames", (H.best_frame_html(run) if include_review_frames else '<div class="note">The best frame (an image from the video) is included only if the report was created with review frames.</div>') + H.review_html(run, embed_images=include_review_frames)),
         sec("6. Scientific evaluation status and limitations", H.evaluation_html(run)),
         sec("7. Provenance", f"<pre>{esc(_prov_text(run))}</pre>"),
+        sec("8. Technical details", H.technical_html(run, max_log_chars=60000)),
     ]
     doc = (f'<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>HamsterSense report {esc(run.session_id)}</title>'
            f"<style>{H.CSS}</style><script>{get_plotlyjs()}</script></head><body>{''.join(parts)}</body></html>")

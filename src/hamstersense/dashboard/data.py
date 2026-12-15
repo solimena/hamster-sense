@@ -32,6 +32,26 @@ STATUS_TEXT = {
     STATUS_NOT_PROCESSED: "frame not processed by the model",
 }
 
+# Exploratory classes derived from the RAW prediction, independent of the camera view. The pipeline status of a cell in an unsupported view is always
+# "unsupported_view" (so low-confidence points cannot be told apart from strong ones by status alone); these classes keep that information.
+RAW_ABOVE, RAW_BELOW = "raw_at_or_above_threshold", "raw_below_threshold"
+RAW_ORDER = (RAW_ABOVE, RAW_BELOW, STATUS_INVALID, STATUS_MISSING, STATUS_NO_DETECTION, STATUS_NOT_PROCESSED)
+RAW_TEXT = {
+    RAW_ABOVE: "raw confidence at/above the threshold (valid only if the view is supported)",
+    RAW_BELOW: "raw confidence below the threshold",
+    STATUS_INVALID: STATUS_TEXT[STATUS_INVALID], STATUS_MISSING: STATUS_TEXT[STATUS_MISSING],
+    STATUS_NO_DETECTION: STATUS_TEXT[STATUS_NO_DETECTION], STATUS_NOT_PROCESSED: STATUS_TEXT[STATUS_NOT_PROCESSED],
+}  # fmt: skip
+
+VIEW_UNSUPPORTED_NOTE = ("The declared camera view is not a supported view (v0.1 supports a fixed camera looking straight down). Every keypoint is therefore "
+                         "marked not valid by design. This is a property of your setup, NOT a low-confidence or failed detection. The raw predictions are "
+                         "shown for exploration only: they are not valid measurements and nothing here may be read as scientifically valid.")
+RAW_COVERAGE_NOTE = ("Raw detection coverage: how often the model returned a coordinate at all. Independent of confidence and of the camera view.")
+THRESHOLD_COVERAGE_NOTE = ("Confidence-threshold coverage: how many returned points have a raw confidence at/above the pipeline threshold. The threshold is never "
+                           "lowered; the statistic does not depend on the camera view and, in an unsupported view, is exploratory only.")
+ELIGIBILITY_NOTE = ("Supported-view eligibility: whether the declared setup is one for which keypoints may be marked valid. It is a yes/no property of the "
+                    "declared view, set by you, not an image-based check and not a model score.")
+
 MODEL_CONFIDENCE_NOTE = ("Model confidence is the model's own raw score for a point. It is not a probability and not an "
                          "accuracy measurement: a point can be confident and wrong.")
 COVERAGE_NOTE = ("Detection coverage is the share of frames with an accepted keypoint (confidence >= the pipeline threshold). "
@@ -63,6 +83,10 @@ class RunData:
     @property
     def pipeline_threshold(self) -> float:
         return float(self.metadata["config"]["confidence_threshold"])
+
+    @property
+    def view_supported(self) -> bool:
+        return bool(self.metadata["camera_view"]["supported"])
 
 
 def _read_quality_csv(path: Path) -> list[dict]:
@@ -127,20 +151,102 @@ def status_counts(run: RunData, lm: str | None = None) -> dict[str, int]:
     return c
 
 
+def raw_class(row: dict, threshold: float) -> str:
+    """View-independent class of one (frame, landmark) cell. Uses only the raw prediction; the threshold is the pipeline threshold, never lowered."""
+    if row["status"] in (STATUS_OK, STATUS_LOW_CONFIDENCE, STATUS_UNSUPPORTED_VIEW) and row["confidence"] is not None:
+        return RAW_ABOVE if row["confidence"] >= threshold else RAW_BELOW
+    return row["status"]
+
+
+def raw_class_counts(run: RunData, lm: str | None = None, threshold: float | None = None) -> dict[str, int]:
+    th = run.pipeline_threshold if threshold is None else threshold
+    rows = run.pose if lm is None else [r for r in run.pose if r["landmark"] == lm]
+    c = {k: 0 for k in RAW_ORDER}
+    for r in rows:
+        c[raw_class(r, th)] += 1
+    return c
+
+
 def coverage_table(run: RunData) -> list[dict]:
-    """Per landmark: status counts and detection coverage (accepted frames / all frames). Not accuracy."""
+    """Per landmark: the separate measures. ``coverage`` (= accepted/all, the old key) is the VALID share; it is 0 in an unsupported view by design,
+    which is why ``raw_coverage`` and ``threshold_coverage`` are reported next to it. None of them is accuracy."""
     out = []
     for lm in run.landmarks:
         c = status_counts(run, lm)
-        out.append({"landmark": lm, "frames": run.n_frames, "accepted": c[STATUS_OK],
-                    "coverage": c[STATUS_OK] / run.n_frames if run.n_frames else None, **{f"n_{k}": v for k, v in c.items()}})  # fmt: skip
+        rc = raw_class_counts(run, lm)
+        raw = rc[RAW_ABOVE] + rc[RAW_BELOW]
+        n = run.n_frames
+        out.append({"landmark": lm, "frames": n, "accepted": c[STATUS_OK], "coverage": c[STATUS_OK] / n if n else None,
+                    "raw": raw, "raw_coverage": raw / n if n else None, "at_or_above": rc[RAW_ABOVE], "threshold_coverage": rc[RAW_ABOVE] / n if n else None,
+                    **{f"n_{k}": v for k, v in c.items()}})  # fmt: skip
     return out
+
+
+def measures(run: RunData) -> dict:
+    """The four things that must never be conflated, computed from the exported rows (so older run folders work too)."""
+    th = run.pipeline_threshold
+    rc = raw_class_counts(run)
+    cells = len(run.pose)
+    raw_cells = rc[RAW_ABOVE] + rc[RAW_BELOW]
+    per_frame: dict[int, list[int]] = {}
+    for r in run.pose:
+        f = per_frame.setdefault(r["frame_index"], [0, 0, 0])
+        if r["x_px"] is not None and r["confidence"] is not None:
+            f[0] += 1
+            f[1] += 1 if r["confidence"] >= th else 0
+        f[2] += 1 if r["valid"] else 0
+    n = run.n_frames
+    frames_raw = sum(1 for f in per_frame.values() if f[0])
+    frames_hi = sum(1 for f in per_frame.values() if f[1])
+    frames_valid = sum(1 for f in per_frame.values() if f[2])
+    frac = lambda a, b: (a / b if b else None)  # noqa: E731
+    supported = run.view_supported
+    ev = evaluation_view(run)
+    return {
+        "threshold": th, "frames": n, "cells": cells,
+        "raw": {"cells": raw_cells, "fraction_of_cells": frac(raw_cells, cells), "frames_with_any": frames_raw, "fraction_of_frames": frac(frames_raw, n)},
+        "threshold_coverage": {"threshold": th, "cells": rc[RAW_ABOVE], "fraction_of_cells": frac(rc[RAW_ABOVE], cells),
+                               "fraction_of_raw_cells": frac(rc[RAW_ABOVE], raw_cells), "frames_with_any": frames_hi, "fraction_of_frames": frac(frames_hi, n),
+                               "exploratory": not supported},  # fmt: skip
+        "view": {"declared": run.metadata["camera_view"]["declared"], "supported": supported, "eligible_for_valid_keypoints": supported,
+                 "text": "supported (fixed camera, straight down): keypoints can be marked valid" if supported else VIEW_UNSUPPORTED_NOTE},
+        "accepted": {"cells": sum(1 for r in run.pose if r["valid"]), "frames_with_any": frames_valid, "fraction_of_frames": frac(frames_valid, n),
+                     "meaning": "valid=true: eligible view AND raw confidence at/above the threshold"},  # fmt: skip
+        "accuracy": {"status": ev["status"], "validated": ev["status"] not in ("NOT_EVALUATED",) and ev["loaded"]},
+    }
 
 
 def observation_totals(run: RunData) -> dict:
     c = status_counts(run)
     total = sum(c.values())
     return {"cells": total, "counts": c, "fractions": {k: (v / total if total else None) for k, v in c.items()}}
+
+
+def raw_observation_totals(run: RunData) -> dict:
+    c = raw_class_counts(run)
+    total = sum(c.values())
+    return {"cells": total, "counts": c, "fractions": {k: (v / total if total else None) for k, v in c.items()}}
+
+
+def best_frame(run: RunData) -> dict | None:
+    """The pre-rendered best frame (chosen by raw confidence at run time, independent-sample frames excluded) or None."""
+    j = run.run_dir / "best_frame.json"
+    if not j.is_file():
+        return None
+    info = json.loads(j.read_text())
+    if info.get("frame_index") is None:
+        return None
+    raw, ov = run.run_dir / "best_frame_raw.png", run.run_dir / "best_frame_overlay.png"
+    return {**info, "raw": raw if raw.is_file() else None, "overlay": ov if ov.is_file() else None}
+
+
+def technical(run: RunData) -> dict:
+    """Timings, throughput, hardware and the captured model-library log (all as recorded at run time; missing = recorded as not available)."""
+    pr = run.metadata.get("processing", {})
+    log_path = run.run_dir / "inference_log.txt"
+    return {"timings": pr.get("timings"), "throughput": pr.get("throughput"), "hardware": pr.get("hardware"), "inference_log": pr.get("inference_log"),
+            "log_text": log_path.read_text(encoding="utf-8", errors="replace") if log_path.is_file() else None,
+            "notebook_gpu": (run.provenance or {}).get("gpu")}  # fmt: skip
 
 
 def threshold_view(run: RunData, lm: str, threshold: float) -> dict:

@@ -18,12 +18,19 @@ def kernel_cell(root: Path, mode: str = "blob", clip: Path | None = None) -> str
 
     modes: "blob" (standard ipywidgets picker is primary), "native-ok" / "native-fail" / "native-cancel" (Colab-style native picker replaced by a fake).
     """
+    patch = ""
+    if mode == "dash-fail-once":  # the dashboard fails the first time it is drawn (after a successful analysis), then works
+        patch = ("import hamstersense.dashboard.widgets as _W\n_orig = _W.build_dashboard\n_n = {'n': 0}\n"
+                 "def _flaky(*a, **k):\n    _n['n'] += 1\n    if _n['n'] == 1:\n        raise RuntimeError('simulated dashboard rendering failure')\n    return _orig(*a, **k)\n"
+                 "_W.build_dashboard = _flaky\n")
+        mode = "blob"
     native = {"blob": "None", "native-ok": f"lambda: ('phone.mp4', open({str(clip)!r}, 'rb').read())", "native-fail": "_boom", "native-cancel": "lambda: None"}[mode]
     return (
         "import sys\n"
         f"sys.path[:0] = [{str(REPO / 'src')!r}, {str(REPO / 'tests')!r}]\n"
         "from test_app import _BlobAdapter\n"
         "from hamstersense import app as A\n"
+        + patch +
         "def _boom():\n    raise RuntimeError('simulated: the Colab file chooser is not available')\n"
         f"APP = A.launch(root={str(root)!r}, repo_ref='test', commit='c'*40, expected_commit='c'*40, adapter_factory=lambda s, g: _BlobAdapter(),\n"
         f"               native_uploader={native}, use_native_upload={mode != 'blob'})\n"

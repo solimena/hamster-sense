@@ -219,10 +219,11 @@ def test_choosing_a_real_video_shows_status_progress_and_results(browser, server
         # acknowledged at once, in the browser, with the file name and size ...
         page.wait_for_selector(".hs-clientstatus:visible, .hs-prog, .hs-ok", timeout=20_000)
         # ... then a visible kernel-side status and finally the results, with no further action
-        page.wait_for_selector(".hs-ok", timeout=LOAD_MS)
+        page.wait_for_selector("text=Done — here are your results", timeout=LOAD_MS)
         text = page.locator(".hs-app").inner_text()
         assert "Done — here are your results" in text and "DEMO" not in text
-        assert "Landmarks were found in" in text
+        assert "1 · Raw detection" in text and "4 · Validated accuracy" in text
+        assert page.get_by_role("button", name="Download everything (ZIP)").is_visible()  # saved ZIP is offered as soon as the analysis is done
         assert page.evaluate(JS_LAYOUT)["overflowX"] <= 0
         assert page.evaluate(JS_WIDE) == [], "content wider than the screen outside a scroll container"
         assert page.evaluate(JS_CONTRAST, [4.5, 3.0]) == [], "results screen colours"
@@ -238,7 +239,7 @@ def test_client_side_status_names_the_file_and_its_size_immediately(browser, ser
         page.evaluate("window.__sawStatus = []; new MutationObserver(() => { document.querySelectorAll('.hs-clientstatus').forEach(b => { if (b.style.display === 'block') window.__sawStatus.push(b.textContent); }); })"
                       ".observe(document.body, {subtree: true, childList: true, characterData: true, attributes: true});")
         pick_file(page, clip)
-        page.wait_for_selector(".hs-ok", timeout=LOAD_MS)
+        page.wait_for_selector("text=Done — here are your results", timeout=LOAD_MS)
         seen = " ".join(page.evaluate("window.__sawStatus"))
         assert "phone.mp4" in seen and ("KB" in seen or "MB" in seen) and "keep this screen open" in seen, seen
     finally:
@@ -284,7 +285,7 @@ def test_native_uploader_path_runs_end_to_end(browser, servers):
     try:
         choose_answers(page)
         page.get_by_role("button", name="Choose a video").first.click()
-        page.wait_for_selector(".hs-ok", timeout=LOAD_MS)
+        page.wait_for_selector("text=Done — here are your results", timeout=LOAD_MS)
         assert "Done — here are your results" in page.locator(".hs-app").inner_text()
     finally:
         ctx.close()
@@ -301,7 +302,7 @@ def test_native_uploader_failure_is_shown_and_reveals_the_fallbacks(browser, ser
         with page.expect_file_chooser() as fc:  # the standard picker inside "Other ways" works
             page.locator(".hs-app button.widget-upload, .hs-app .widget-upload button").last.click()
         fc.value.set_files(str(clip))
-        page.wait_for_selector(".hs-ok", timeout=LOAD_MS)
+        page.wait_for_selector("text=Done — here are your results", timeout=LOAD_MS)
     finally:
         ctx.close()
 
@@ -326,5 +327,25 @@ def test_results_screen_fits_a_phone(browser, servers, width):
         assert page.evaluate(JS_LAYOUT)["overflowX"] <= 0
         assert page.evaluate(JS_WIDE) == []
         assert page.evaluate(JS_CONTRAST, [4.5, 3.0]) == []
+    finally:
+        ctx.close()
+
+
+def test_dashboard_failure_after_inference_keeps_the_zip_button_and_can_be_redrawn_in_a_real_browser(browser, servers):
+    ctx, page = open_app(browser, servers, 375, "dark", mode="dash-fail-once")
+    try:
+        page.get_by_role("button", name="Run the demo").click()
+        page.wait_for_selector("text=could not be drawn", timeout=LOAD_MS)
+        zipbtn = page.get_by_role("button", name="Download everything (ZIP)")
+        assert zipbtn.is_visible() and zipbtn.is_enabled()  # reachable although the dashboard failed
+        assert "Your results are saved" in page.locator(".hs-app").inner_text()
+        assert page.get_by_role("button", name="Redraw results").is_visible()
+        assert "Done — here are your results" in page.locator(".hs-app").inner_text()  # the summary still appeared
+        assert page.evaluate(JS_LAYOUT)["overflowX"] <= 0 and page.evaluate(JS_CONTRAST, [4.5, 3.0]) == []
+        page.get_by_role("button", name="Redraw results").click()  # no new analysis: the second drawing works
+        page.wait_for_selector(".hs-app .p-TabBar, .hs-app .lm-TabBar, .hs-app .widget-tab", timeout=LOAD_MS)
+        page.wait_for_function("!document.body.innerText.includes('could not be drawn')", timeout=20_000)
+        assert not page.get_by_role("button", name="Redraw results").is_visible()
+        assert zipbtn.is_visible()
     finally:
         ctx.close()

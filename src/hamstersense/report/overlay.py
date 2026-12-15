@@ -11,7 +11,7 @@ import numpy as np
 from hamstersense.io.video import VideoReader
 
 
-def select_review_frames(rows: list[dict], n_frames: int, n: int = 20, exclude: frozenset | set = frozenset()) -> dict[int, str]:
+def select_review_frames(rows: list[dict], n_frames: int, n: int = 20, exclude: frozenset | set = frozenset(), threshold: float | None = None, view_supported: bool = True) -> dict[int, str]:
     """Deterministically pick frames for manual review, spanning difficult, motion, rest, spread.
 
     Selection uses raw prediction geometry only. 'low_displacement' is a pixel statistic and
@@ -24,7 +24,10 @@ def select_review_frames(rows: list[dict], n_frames: int, n: int = 20, exclude: 
     for r in rows:
         i = r["frame_index"]
         tot[i] += 1
-        if r["valid"]:
+        # "usable" is judged on the raw prediction, not on view eligibility, so an unsupported camera view does not turn every frame into
+        # a "difficult" one. Without a threshold (old callers) it falls back to the valid flag.
+        usable = r["valid"] if threshold is None else (r["x_px"] is not None and r["confidence"] is not None and r["confidence"] >= threshold)
+        if usable:
             cov[i] += 1
             pos.setdefault(i, {})[r["landmark"]] = (r["x_px"], r["y_px"])
     cov = [c / t if t else 0.0 for c, t in zip(cov, tot)]
@@ -42,7 +45,7 @@ def select_review_frames(rows: list[dict], n_frames: int, n: int = 20, exclude: 
             if len(chosen) < n and i not in chosen and i not in exclude:
                 chosen[i] = reason
 
-    add(sorted(range(n_frames), key=lambda i: (cov[i], i))[:quarter], "difficult_low_valid_coverage")
+    add(sorted(range(n_frames), key=lambda i: (cov[i], i))[:quarter], "difficult_low_valid_coverage" if (threshold is None or view_supported) else "difficult_low_raw_confidence_coverage")
     add(sorted(disp, key=lambda i: (-disp[i], i))[:quarter], "high_pixel_displacement")
     add(sorted(disp, key=lambda i: (disp[i], i))[:quarter], "low_pixel_displacement_not_proof_of_rest")
     spread = np.linspace(0, n_frames - 1, num=min(n, n_frames), dtype=int).tolist()
@@ -51,17 +54,55 @@ def select_review_frames(rows: list[dict], n_frames: int, n: int = 20, exclude: 
     return dict(sorted(chosen.items()))
 
 
-def draw_overlay(img: np.ndarray, frame_rows: list[dict], label: str) -> np.ndarray:
+def select_best_frame(rows: list[dict], n_frames: int, exclude: frozenset | set = frozenset(), threshold: float = 0.5) -> dict | None:
+    """The frame whose raw prediction looks strongest: most landmarks at/above ``threshold``, then most raw landmarks, then highest mean raw
+    confidence, then the earliest frame. Frames of the independent sample are never chosen (their predictions stay hidden).
+
+    This is a presentation choice made from model confidence, so it is biased towards what the model likes: it says nothing about accuracy.
+    Works for any camera view (raw values, not the valid flag). Returns None if no frame has a raw keypoint.
+    """
+    stats: dict[int, list[float]] = {}
+    for r in rows:
+        if r["x_px"] is None or r["confidence"] is None or r["frame_index"] in exclude:
+            continue
+        st = stats.setdefault(r["frame_index"], [0, 0, 0.0])
+        st[0] += 1 if r["confidence"] >= threshold else 0
+        st[1] += 1
+        st[2] += r["confidence"]
+    if not stats:
+        return None
+    best = max(stats, key=lambda i: (stats[i][0], stats[i][1], stats[i][2] / stats[i][1], -i))
+    n_at, n_raw, tot = stats[best]
+    return {"frame_index": best, "raw_keypoints": int(n_raw), "raw_keypoints_at_or_above_threshold": int(n_at), "threshold": threshold,
+            "mean_raw_confidence": round(tot / n_raw, 4), "n_frames": n_frames,
+            "rule": "most landmarks at/above the threshold, then most raw landmarks, then highest mean raw confidence, then earliest frame; independent-sample frames excluded",
+            "caveat": "chosen by model confidence: shows the model at its most confident, not typical or correct behaviour"}  # fmt: skip
+
+
+def draw_overlay(img: np.ndarray, frame_rows: list[dict], label: str, threshold: float | None = None, names: bool = False) -> np.ndarray:
+    """Raw landmark overlay. Green filled = accepted (valid). Blue filled = raw confidence at/above the threshold but NOT valid (unsupported
+    view: exploratory). Hollow red = raw confidence below the threshold (or not accepted when no threshold is given). ``names`` writes landmark
+    names. No skeleton lines are drawn: the upstream skeleton is not part of what HamsterSense has verified."""
     out = img.copy()
+    k = max(1.0, out.shape[1] / 640.0)  # keep markers and text readable on tall phone videos
+    rad, th = max(4, int(round(4 * k))), max(1, int(round(k)))
     for r in frame_rows:
         if r["x_px"] is None:
             continue
         c = (int(round(r["x_px"])), int(round(r["y_px"])))
+        hi = threshold is not None and r.get("confidence") is not None and r["confidence"] >= threshold
         if r["valid"]:
-            cv2.circle(out, c, 4, (0, 255, 0), -1, cv2.LINE_AA)  # filled green: accepted
+            cv2.circle(out, c, rad, (0, 255, 0), -1, cv2.LINE_AA)  # filled green: accepted
+        elif hi:
+            cv2.circle(out, c, rad, (255, 170, 0), -1, cv2.LINE_AA)  # filled blue: raw at/above threshold, not valid (exploratory)
+            cv2.circle(out, c, rad + th, (255, 255, 255), th, cv2.LINE_AA)
         else:
-            cv2.circle(out, c, 4, (0, 0, 255), 1, cv2.LINE_AA)  # hollow red: raw but not accepted
-    cv2.putText(out, label, (6, 16), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (255, 255, 255), 1, cv2.LINE_AA)
+            cv2.circle(out, c, rad, (0, 0, 255), th, cv2.LINE_AA)  # hollow red: raw below threshold
+        if names:
+            cv2.putText(out, str(r["landmark"]), (c[0] + rad + 2, c[1] - rad), cv2.FONT_HERSHEY_SIMPLEX, 0.38 * k, (0, 0, 0), th + 2, cv2.LINE_AA)
+            cv2.putText(out, str(r["landmark"]), (c[0] + rad + 2, c[1] - rad), cv2.FONT_HERSHEY_SIMPLEX, 0.38 * k, (255, 255, 255), th, cv2.LINE_AA)
+    cv2.putText(out, label, (6, int(16 * k)), cv2.FONT_HERSHEY_SIMPLEX, 0.45 * k, (0, 0, 0), th + 2, cv2.LINE_AA)
+    cv2.putText(out, label, (6, int(16 * k)), cv2.FONT_HERSHEY_SIMPLEX, 0.45 * k, (255, 255, 255), th, cv2.LINE_AA)
     return out
 
 
@@ -73,6 +114,9 @@ def write_annotated_outputs(
     review: dict[int, str],
     session_id: str,
     blind_frames: frozenset | set = frozenset(),
+    threshold: float | None = None,
+    best_frame: int | None = None,
+    view_supported: bool = True,
 ) -> None:
     """Write the annotated video and review PNGs.
 
@@ -96,11 +140,19 @@ def write_annotated_outputs(
                 continue
             fr_rows = by_frame.get(fr.index, [])
             n_valid = sum(1 for r in fr_rows if r["valid"])
-            status = fr_rows[0]["status"] if fr_rows and n_valid == 0 else "-"
-            label = f"{session_id} f={fr.index} t={fr.timestamp_s:.3f}s valid={n_valid}/{len(fr_rows)} {status}"
-            vw.write(draw_overlay(fr.image, fr_rows, label))
+            n_raw = sum(1 for r in fr_rows if r["x_px"] is not None)
+            n_hi = sum(1 for r in fr_rows if r["x_px"] is not None and threshold is not None and r["confidence"] >= threshold)
+            if view_supported:
+                status = fr_rows[0]["status"] if fr_rows and n_valid == 0 else "-"
+                label = f"{session_id} f={fr.index} t={fr.timestamp_s:.3f}s valid={n_valid}/{len(fr_rows)} {status}"
+            else:  # unsupported view: raw points are shown, never as valid, and never described as low confidence
+                label = f"{session_id} f={fr.index} EXPLORATORY raw={n_raw}/{len(fr_rows)} >=thr={n_hi} (view unsupported, none valid)"
+            vw.write(draw_overlay(fr.image, fr_rows, label, threshold))
             if fr.index in review:
                 cv2.imwrite(str(review_dir / f"frame_{fr.index:06d}_raw.png"), fr.image)
-                cv2.imwrite(str(review_dir / f"frame_{fr.index:06d}_overlay.png"), draw_overlay(fr.image, fr_rows, label))
+                cv2.imwrite(str(review_dir / f"frame_{fr.index:06d}_overlay.png"), draw_overlay(fr.image, fr_rows, label, threshold))
+            if fr.index == best_frame:
+                cv2.imwrite(str(out_video.parent / "best_frame_raw.png"), fr.image)
+                cv2.imwrite(str(out_video.parent / "best_frame_overlay.png"), draw_overlay(fr.image, fr_rows, label, threshold, names=True))
     finally:
         vw.release()

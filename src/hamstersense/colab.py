@@ -241,7 +241,7 @@ def make_report(run_dir: Path, work: Path, s: Settings, evaluation_path: Path | 
 
 
 def make_bundle(run_dir: Path, work: Path, s: Settings, evaluation_path: Path | None = None, video: Path | None = None,
-                report: Path | None = None) -> Path:  # fmt: skip
+                report: Path | None = None, out_zip: Path | None = None) -> Path:  # fmt: skip
     """ZIP of analysis artifacts (+ report if given, independent frames + tool). Original video only if the settings say so."""
     from hamstersense.dashboard.bundle import build_bundle
     from hamstersense.dashboard.data import load_run
@@ -253,8 +253,62 @@ def make_bundle(run_dir: Path, work: Path, s: Settings, evaluation_path: Path | 
         extra["independent_frames/annotation_tool.html"] = tool
     if evaluation_path and Path(evaluation_path).is_file():
         extra["analysis_evaluation/evaluation.json"] = Path(evaluation_path)
-    return build_bundle(run, Path(work) / f"hamstersense_{s.session_id}.zip", [report] if report else [], Path(work) / "independent_frames",
+    return build_bundle(run, out_zip or Path(work) / f"hamstersense_{s.session_id}.zip", [report] if report else [], Path(work) / "independent_frames",
                         Path(work) / "independent_sample.json", extra, video if s.zip_include_original_video else None)  # fmt: skip
+
+
+def make_minimal_bundle(run_dir: Path, work: Path, out_zip: Path, extra_note: str = "") -> Path:
+    """Last-resort ZIP that needs nothing but the files on disk: no dashboard data layer, no plotting. Every file is hashed in MANIFEST.json.
+
+    Used when the normal bundle cannot be built, so that completed inference output is never lost to a bug in the presentation layer.
+    """
+    import hashlib
+    import zipfile
+
+    work, run_dir = Path(work), Path(run_dir)
+    entries: dict[str, Path] = {}
+    for p in sorted(run_dir.rglob("*")):
+        if p.is_file():
+            entries[f"analysis/{p.relative_to(run_dir).as_posix()}"] = p
+    for name in ("independent_sample.json", "annotation_tool.html"):
+        if (work / name).is_file():
+            entries[f"independent_frames/{name}"] = work / name
+    if (work / "independent_frames").is_dir():
+        for p in sorted((work / "independent_frames").rglob("*")):
+            if p.is_file():
+                entries[f"independent_frames/{p.relative_to(work / 'independent_frames').as_posix()}"] = p
+    manifest = {"kind": "hamstersense_bundle_minimal", "note": "built without the dashboard layer because the normal bundle could not be built. " + extra_note,
+                "original_video_included": False, "scientific_validation_claimed": False,
+                "files": {k: {"sha256": hashlib.sha256(p.read_bytes()).hexdigest(), "bytes": p.stat().st_size} for k, p in entries.items()}}  # fmt: skip
+    out_zip = Path(out_zip)
+    out_zip.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(out_zip, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("README.txt", "HamsterSense analysis files (minimal bundle). Research prototype; not a diagnostic tool. See MANIFEST.json.\n")
+        z.writestr("MANIFEST.json", json.dumps(manifest, indent=2, sort_keys=True))
+        for k, p in entries.items():
+            z.write(p, k)
+    return out_zip
+
+
+def persist_results(run_dir: Path, work: Path, s: Settings, out_dir: Path, video: Path | None = None) -> dict:
+    """Write a durable ZIP of a finished analysis right after inference, before any dashboard/report is attempted.
+
+    The ZIP lives in ``out_dir`` (outside the per-session work folder, so a later analysis cannot wipe it). It needs neither plotting nor a report.
+    Falls back to the minimal bundle if the normal one cannot be built. Raises only if even the minimal ZIP fails.
+    """
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    stamp = time.strftime("%Y%m%d-%H%M%S", time.gmtime())
+    target = out_dir / f"hamstersense_{s.session_id}_{stamp}.zip"
+    n = 1
+    while target.exists():  # an earlier ZIP is never overwritten, not even by a second analysis in the same second
+        n += 1
+        target = out_dir / f"hamstersense_{s.session_id}_{stamp}-{n}.zip"
+    try:
+        zip_path, kind, note = make_bundle(run_dir, work, s, None, video, None, out_zip=target), "full", None
+    except Exception as e:  # noqa: BLE001 - presentation-adjacent failure must not lose the data
+        zip_path, kind, note = make_minimal_bundle(run_dir, work, target, f"normal bundle failed: {type(e).__name__}: {e}"), "minimal", f"{type(e).__name__}: {e}"
+    return {"zip": zip_path, "kind": kind, "note": note, "bytes": Path(zip_path).stat().st_size}
 
 
 def export_all(run_dir: Path, work: Path, s: Settings, evaluation_path: Path | None = None, video: Path | None = None) -> dict:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import platform
+import time
 import json
 from typing import Callable
 from collections import Counter
@@ -25,7 +26,8 @@ from hamstersense.report.exports import (
     write_pose_csv,
     write_quality_csv,
 )
-from hamstersense.report.overlay import select_review_frames, write_annotated_outputs
+from hamstersense.report.overlay import select_best_frame, select_review_frames, write_annotated_outputs
+from hamstersense.runtime_info import hardware_info, throughput
 from hamstersense.validation.sampling import read_sample
 from hamstersense.schema import (
     DECLARABLE_VIEWS,
@@ -75,6 +77,7 @@ def run_pipeline(
     if not 0.0 <= confidence_threshold <= 1.0:
         raise ValueError("confidence_threshold must be within [0, 1]")
     started = datetime.now(timezone.utc)
+    t_start = time.perf_counter()
     quality_config = quality_config or QualityConfig()
     tick("reading and validating the video", 0.02)
     video = VideoReader(video_path)  # raises VideoError for invalid input; nothing is written
@@ -91,6 +94,7 @@ def run_pipeline(
         independent_frames = frozenset(sample["frame_indices"])
 
     # Quality pass
+    t_q0 = time.perf_counter()
     tick("checking frame quality", 0.08)
     qrows = []
     n_total = video.info.frame_count_decoded
@@ -101,10 +105,12 @@ def run_pipeline(
         qrows.append({"schema_version": SCHEMA_VERSION, "session_id": session_id,
                       "frame_index": fr.index, "timestamp_s": fr.timestamp_s, **q})  # fmt: skip
 
+    t_q1 = time.perf_counter()
     # Pose pass (adapter may raise AdapterUnavailable; nothing is written then)
     model = adapter.info()
     tick("running pose inference (no frame-level progress is available from the model)", 0.30)
     predictions = list(adapter.predict(video))
+    t_inf1 = time.perf_counter()
     tick("writing exports", 0.75)
     model = adapter.info()  # re-read: adapters may record upstream API details during predict()
     rows = build_pose_rows(session_id, video.info.timestamps_s, predictions, model, camera_view, confidence_threshold,
@@ -113,10 +119,24 @@ def run_pipeline(
     out.mkdir(parents=True, exist_ok=True)
     write_pose_csv(out / "pose.csv", rows)
     write_quality_csv(out / "quality_frames.csv", qrows)
-    review = select_review_frames(rows, video.info.frame_count_decoded, review_frames_n, exclude=independent_frames)
+    view_ok = camera_view in SUPPORTED_VIEWS
+    review = select_review_frames(rows, video.info.frame_count_decoded, review_frames_n, exclude=independent_frames, threshold=confidence_threshold,
+                                   view_supported=view_ok)
+    best = select_best_frame(rows, video.info.frame_count_decoded, exclude=independent_frames, threshold=confidence_threshold)
     tick("rendering annotated video and review frames", 0.82)
     blind = frozenset() if reveal_independent_overlays else independent_frames
-    write_annotated_outputs(video, rows, out / "annotated.mp4", out / "review_frames", review, session_id, blind)
+    t_r0 = time.perf_counter()
+    write_annotated_outputs(video, rows, out / "annotated.mp4", out / "review_frames", review, session_id, blind, threshold=confidence_threshold,
+                            best_frame=None if best is None else best["frame_index"], view_supported=view_ok)  # fmt: skip
+    t_r1 = time.perf_counter()
+    write_json(out / "best_frame.json", best if best is not None else {"frame_index": None, "reason": "no raw keypoint in any eligible frame"})
+    # Raw log/warnings the model library produced while predicting (adapters may offer ``captured_output()``); kept out of the main views.
+    diag = adapter.captured_output() if callable(getattr(adapter, "captured_output", None)) else None
+    log_info = {"file": None, "chars": 0, "truncated": False, "n_warnings": 0, "captured": False}
+    if diag and diag.get("log_text"):
+        (out / "inference_log.txt").write_text(diag["log_text"], encoding="utf-8")
+        log_info = {"file": "inference_log.txt", "chars": len(diag["log_text"]), "truncated": bool(diag.get("truncated")),
+                    "n_warnings": int(diag.get("n_warnings", 0)), "captured": True, "note": diag.get("note")}  # fmt: skip
     with open(out / "review_frames" / "index.csv", "w") as f:
         f.write("frame_index,reason,sample_kind\n")
         for i, why in review.items():
@@ -130,12 +150,19 @@ def run_pipeline(
         per_lm[lm] = {
             "valid_frames": sum(r["valid"] for r in lr),
             "valid_fraction": round(sum(r["valid"] for r in lr) / n_frames, 4),
+            "raw_frames": sum(r["x_px"] is not None for r in lr),
+            "raw_fraction": round(sum(r["x_px"] is not None for r in lr) / n_frames, 4),
+            "raw_at_or_above_threshold_frames": sum(r["x_px"] is not None and r["confidence"] >= confidence_threshold for r in lr),
             "status_counts": dict(sorted(Counter(r["status"] for r in lr).items())),
         }
     check_names = ("blur", "light", "camera_movement", "occlusion", "out_of_frame", "view")
     check_counts = {c: dict(sorted(Counter(q[c] for q in qrows).items())) for c in check_names}
     not_implemented = [c for c in check_names if set(check_counts[c]) == {Q_UNKNOWN}]
     finished = datetime.now(timezone.utc)
+    t_end = time.perf_counter()
+    timings = {"quality_pass_s": round(t_q1 - t_q0, 3), "inference_s": round(t_inf1 - t_q1, 3), "render_s": round(t_r1 - t_r0, 3), "total_s": round(t_end - t_start, 3),
+               "note": "measured wall-clock seconds; inference includes model loading and any first-use weight download; the model library's own "
+                       "per-stage times (detector, pose) are only available in the captured log, if it printed them"}  # fmt: skip
 
     quality_summary = {
         "schema_version": SCHEMA_VERSION,
@@ -145,7 +172,7 @@ def run_pipeline(
         "checks_unknown_or_not_implemented": not_implemented,
         "quality_thresholds": quality_config.to_dict(),
         "pose_status_counts": dict(sorted(status_counts.items())),
-        "detection_summary": detection_summary(rows, n_frames),
+        "detection_summary": detection_summary(rows, n_frames, view_supported=view_ok, threshold=confidence_threshold),
         "per_landmark": per_lm,
         "metrics": {
             "physical_units": "unavailable: spatial calibration absent",
@@ -193,9 +220,12 @@ def run_pipeline(
                 "keypoints_hidden_in_annotated_video": not reveal_independent_overlays,
             }),  # fmt: skip
         "random_seed": seed,
-        "processing": {"started_utc": started.isoformat(), "finished_utc": finished.isoformat()},
+        "processing": {"started_utc": started.isoformat(), "finished_utc": finished.isoformat(), "timings": timings,
+                       "throughput": throughput(n_frames, video.info.width, video.info.height, timings["inference_s"], timings["total_s"]),
+                       "hardware": hardware_info((model.details or {}).get("device")), "inference_log": log_info},  # fmt: skip
         "outputs": ["pose.csv", "quality_frames.csv", "quality_summary.json", "annotated.mp4",
-                    "review_frames/ (raw + overlay PNG, index.csv)", "metadata.json"],  # fmt: skip
+                    "review_frames/ (raw + overlay PNG, index.csv)", "best_frame.json", "best_frame_raw.png / best_frame_overlay.png (if any raw keypoint)",
+                    "inference_log.txt (if the adapter captured one)", "metadata.json"],  # fmt: skip
         "limitations": LIMITATIONS,
     }
     write_json(out / "metadata.json", meta)

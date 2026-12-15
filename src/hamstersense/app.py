@@ -89,6 +89,9 @@ CSS = """
 </style>
 """
 
+MAX_SECTION_BYTES = 12_000_000  # per HTML section of the results page; larger content stays in the ZIP/download buttons
+
+
 def _e(x) -> str:
     return html.escape(str(x))
 
@@ -208,6 +211,10 @@ class App:
         self.last_error: BaseException | None = None
         self.results_shown = False
         self.file_label = ""
+        self.persisted: dict | None = None
+        self.persist_error: BaseException | None = None
+        self.render_errors: list = []
+        self.conv: dict | None = None
         self._build_widgets()
         self._refresh()
 
@@ -289,10 +296,28 @@ class App:
         self.progress = w.HTML(layout=full)
         self.error = w.HTML(layout=full)
         self.results = w.Output(layout=full)
-        self.actions_out = w.Output()
+        self.actions_out = w.Output(layout=full)
+        # Always-reachable controls, outside the results Output so no drawing problem can hide them.
+        self.downloads_info = w.HTML(layout=full)
+        self.zip_btn = w.Button(description="Download everything (ZIP)", layout=full)
+        self.zip_btn.add_class("hs-primary")
+        self.report_btn = w.Button(description="Create report (HTML)", layout=full)
+        self.report_btn.add_class("hs-link")
+        self.retry_btn = w.Button(description="Redraw results", layout=w.Layout(width="100%", display="none"))
+        self.retry_btn.add_class("hs-link")
+        self.zip_btn.on_click(lambda _b: self._on_save("zip"))
+        self.report_btn.on_click(lambda _b: self._on_save("report"))
+        self.retry_btn.on_click(self._on_retry)
+        self.orig_btn = w.Button(description="Download the video as analysed (MP4)", layout=full)
+        self.ann_btn = w.Button(description="Download the annotated video (MP4)", layout=full)
+        for b in (self.orig_btn, self.ann_btn):
+            b.add_class("hs-link")
+        self.orig_btn.on_click(lambda _b: self._on_save("original"))
+        self.ann_btn.on_click(lambda _b: self._on_save("annotated"))
+        self.downloads_box = w.VBox([self.downloads_info, self.zip_btn, self.retry_btn, self.orig_btn, self.ann_btn, self.report_btn, self.actions_out], layout=w.Layout(width="100%", display="none"))
         self.restart_btn = w.Button(description="Choose another video", layout=w.Layout(width="100%", display="none"))
         self.restart_btn.add_class("hs-link")
-        self.root_widget = w.VBox([self.header, self.q1, self.q2, self.q3, self.status, self.progress, self.error, self.results, self.restart_btn,
+        self.root_widget = w.VBox([self.header, self.q1, self.q2, self.q3, self.status, self.progress, self.error, self.downloads_box, self.results, self.restart_btn,
                                    self.demo_card, self.advanced], layout=w.Layout(width="100%", max_width="900px"))  # fmt: skip
         self.root_widget.add_class("hs-app")
         for x in (self.view, self.hosted, self.auth):
@@ -337,6 +362,8 @@ class App:
         self.results.clear_output()
         self.native_out.clear_output()
         self.results_shown = False
+        self.render_errors = []
+        self.downloads_box.layout.display = "none"  # the UI forgets the previous analysis; its files and ZIP stay on disk
         self.restart_btn.layout.display = "none"
         try:
             self.upload.value = ()
@@ -429,7 +456,11 @@ class App:
         self.progress.value = _progress_html(frac, friendly_stage(stage), self.file_label)
 
     def process(self, source: Path | None, demo: bool = False) -> dict | None:
-        """Prepare the video, analyse it and show the results. Never raises: problems are shown in plain language."""
+        """Prepare the video, analyse it, PERSIST the results, then draw them. Never raises.
+
+        Three independent phases. Only a failure of the first (nothing finished) may remove files, and only the unfinished run folder. Once
+        inference has completed, nothing that happens while saving, drawing or reporting can delete or hide the scientific output.
+        """
         if self.busy:
             self._say("Still working on the previous video — please wait.")
             return None
@@ -437,8 +468,30 @@ class App:
         self.error.value = ""
         self.results.clear_output()
         self.results_shown = False
+        self.render_errors = []
+        self.persisted = None
+        self.downloads_box.layout.display = "none"
         self.restart_btn.layout.display = "none"
         self._refresh()
+        try:
+            conv, s = self._phase_analyze(source, demo)
+            if conv is False:  # analysis failed and was reported
+                return None
+            self._phase_persist()
+            self._phase_render()
+            return self.result
+        except Exception as e:  # noqa: BLE001 - defensive: even a bug in the phases themselves is shown, and never deletes results
+            self.progress.value = ""
+            self.status.value = ""
+            self._show_error(e)
+            return self.result
+        finally:
+            self.busy = False
+            self.restart_btn.layout.display = "inline-flex"
+            self._refresh()
+
+    def _phase_analyze(self, source: Path | None, demo: bool):
+        """Phase 1: video preparation + inference + exports. On failure the unfinished run folder is removed (it must never look complete)."""
         work = None
         try:
             if not demo and self.missing():
@@ -459,96 +512,176 @@ class App:
             prov = colab.collect_provenance(s, self.build["repo_ref"], self.build["commit"], self.build["expected_commit"],
                                             {"app": "consumer-notebook"})  # fmt: skip
             adapter = self.adapter_factory(s, self.gpu) if self.adapter_factory else None
-            self.result = colab.analyze(video, work, s, prov, lambda st, f: self._set_progress(0.05 + 0.93 * f, st), adapter=adapter, input_conversion=conv)
-            self.result["warnings"] = warnings + self.result["warnings"]
-            self.settings = s
-            self.progress.value = ""
-            self._show_results(s, conv)
-            return self.result
-        except Exception as e:  # noqa: BLE001 - shown to the user, not raised
+            result = colab.analyze(video, work, s, prov, lambda st, f: self._set_progress(0.05 + 0.90 * f, st), adapter=adapter, input_conversion=conv)
+            result["warnings"] = warnings + result["warnings"]
+            self.result, self.settings, self.conv = result, s, conv
+            return conv, s
+        except Exception as e:  # noqa: BLE001
             if work is not None:
-                shutil.rmtree(work / "run", ignore_errors=True)  # nothing half-finished is ever shown or exported
+                shutil.rmtree(work / "run", ignore_errors=True)  # unfinished output is never shown or exported
             self.result = None
             self.progress.value = ""
             self.status.value = ""
             self._show_error(e)
-            return None
+            return False, None
+
+    def _phase_persist(self) -> None:
+        """Phase 2: right after inference, write a durable ZIP that needs no dashboard or report code, and offer it for download."""
+        self.progress.value = _progress_html(0.97, "Saving your results", "A ZIP with all analysis files is written first, so nothing can be lost.")
+        try:
+            self.persisted = colab.persist_results(self.result["run_dir"], self.result["work"], self.settings, self.root / "results", self.result["video"])
+            self.persist_error = None
+        except Exception as e:  # noqa: BLE001
+            self.persisted, self.persist_error = None, e
+        self._update_downloads()
+
+    def _phase_render(self) -> None:
+        """Phase 3: draw the results. Each part is built separately; a failing part is replaced by a notice and can be retried without re-running inference."""
+        self.progress.value = _progress_html(0.99, "Drawing your results")
+        try:
+            self._render_results()
         finally:
-            self.busy = False
-            self.restart_btn.layout.display = "inline-flex"
-            self._refresh()
+            self.progress.value = ""
+        self._update_downloads()
+
+    # ------------------------------------------------------------------ downloads (always reachable once inference finished)
+    def _update_downloads(self) -> None:
+        r = self.result
+        if r is None:
+            self.downloads_box.layout.display = "none"
+            return
+        lines = []
+        if self.persisted:
+            z = Path(self.persisted["zip"])
+            kind = "" if self.persisted["kind"] == "full" else " (minimal ZIP: the full one could not be built, the analysis files are all inside)"
+            lines.append(f'Your analysis is saved: <code>{_e(z.name)}</code> ({self.persisted["bytes"] / 1e6:.1f} MB){kind}. In Colab it is also in the Files panel under '
+                         f"<code>{_e(str(z.parent))}</code>.")  # fmt: skip
+        else:
+            lines.append("The ZIP could not be created, but the analysis files are still on this runtime: " + _e(str(r["run_dir"])) + ". Press “Create ZIP again”.")
+        if self.render_errors:
+            lines.append("<b>Some parts of the results page could not be drawn.</b> Your data is not affected: it was saved before drawing started. "
+                         "Use “Redraw results” to try again without re-running the analysis.")
+        self.downloads_info.value = f'<div class="hs hs-ok"><div class="hs-step">Your results are saved</div><div class="hs-muted">{"<br>".join(lines)}</div></div>'
+        self.zip_btn.description = "Download everything (ZIP)" if self.persisted else "Create ZIP again"
+        self.retry_btn.layout.display = "flex" if self.render_errors else "none"
+        self.downloads_box.layout.display = "flex"
+
+    @_safe
+    def _on_retry(self, _b=None) -> None:
+        if self.result is None:
+            raise colab.SettingsError("There is no finished analysis to redraw. Choose a video first.")
+        self.results.clear_output()
+        self.results_shown = False
+        self.render_errors = []
+        self._render_results()
+        self._update_downloads()
 
     # ------------------------------------------------------------------ output
     def _show_error(self, e: BaseException, friendly: str | None = None) -> None:
         self.last_error = e
         tb = "".join(traceback.format_exception(type(e), e, e.__traceback__))[-2500:]
         self.error.value = (CSS + f'<div class="hs hs-error"><div class="hs-step">That didn’t work</div><div>{_e(friendly or colab.explain_error(e))}</div>'
-                            '<div class="hs-muted" style="margin-top:6px">Nothing from this attempt was kept. You can choose another video.</div>'
-                            f'<details><summary>Technical details</summary><pre>{_e(tb)}</pre></details></div>')
+                            '<div class="hs-muted" style="margin-top:6px">' + ("Your finished analysis is safe (see the download button above). " if self.result is not None else "Nothing from this attempt was kept. ") +
+                            f'You can choose another video.</div><details><summary>Technical details</summary><pre>{_e(tb)}</pre></details></div>')
 
     def summary_html(self, run: D.RunData, s: colab.Settings, conv: dict | None) -> str:
-        o = D.overview(run)
-        ds, v = o["detection_summary"], o["video"]
+        m = D.measures(run)
+        ds, v = D.overview(run)["detection_summary"], run.metadata["video"]
         n = ds["frames_total"]
-        found = ds["frames_with_accepted_keypoint"]
-        headline = {"accepted_keypoints_present": f"Landmarks were found in <b>{found} of {n}</b> frames.",
-                    "detections_present_none_accepted": "The model saw something, but never confidently enough to count.",
+        raw_f, hi_f, ok_f = m["raw"]["frames_with_any"], m["threshold_coverage"]["frames_with_any"], m["accepted"]["frames_with_any"]
+        thr = f"{m['threshold']:.2f}"
+        headline = {"accepted_keypoints_present": f"The model returned landmarks in <b>{raw_f} of {n}</b> frames, and <b>{ok_f}</b> of them count as valid (supported view, confidence at least {thr}).",
+                    "detections_present_view_unsupported": f"The model returned landmark predictions in <b>{raw_f} of {n}</b> frames. They are shown for exploration only and are "
+                                                           "<b>not marked valid</b>, because the camera view you chose is not a supported one. This is about the setup, not about low confidence.",
+                    "detections_present_none_accepted": f"The model returned predictions in <b>{raw_f} of {n}</b> frames, but none reached the confidence threshold ({thr}).",
                     "zero_detections": "The model did not find the animal in any frame. That is a valid result, not a failure of your upload."}[ds["outcome"]]
         notes = []
         if s.demo_mode:
             notes.append("This is a <b>demo</b> on a synthetic clip with a stand-in model. It shows the app, not a real animal.")
         banner = '<div class="hs-demo">DEMO — made-up clip and stand-in model. This is not an analysis of your video.</div>' if s.demo_mode else ""
-        if s.camera_view != "top_down_fixed":
-            notes.append("Because this was not a fixed camera looking straight down, landmark positions are shown but <b>not marked valid</b>.")
+        if not m["view"]["supported"]:
+            notes.append("Exploratory only: positions are the model's raw output. They are <b>not valid measurements</b>, and nothing here is scientifically validated.")
         if conv and conv["converted"]:
             notes.append("Your video was turned upright and converted for analysis; coordinates are in the converted frame and can be mapped back to the original (see the report/ZIP).")
         for w_ in self.result["warnings"]:
             if "not a supported view" not in w_:
                 notes.append(_e(w_))
-        cards = (f'<div class="hs-cards"><div>Video<b>{v["duration_s"]:.1f} s</b>{v["width_px"]} × {v["height_px"]} px</div>'
-                 f'<div>Frames<b>{n}</b>analysed</div><div>Landmarks found<b>{(100 * found / n) if n else 0:.0f}%</b>of frames</div></div>')
+        tech = D.technical(run)
+        tm, tp, hw = tech["timings"], tech["throughput"], tech["hardware"] or {}
+        if tm and tp:
+            gpu = hw.get("cuda_device") or (hw.get("nvidia_smi") or {}).get("name") or "no GPU"
+            notes.append(f"Analysed in {tm['total_s']:.0f} s on {_e(str(gpu))} ({tp['inference_frames_per_s']} frames/s during inference).")
+        pct = lambda a: f"{(100 * a / n) if n else 0:.0f}%"  # noqa: E731
+        cards = (f'<div class="hs-cards"><div>Video<b>{v["duration_s"]:.1f} s</b>{v["width_px"]} × {v["height_px"]} px · {n} frames</div>'
+                 f'<div>1 · Raw detection<b>{pct(raw_f)}</b>of frames have a raw landmark</div>'
+                 f'<div>2 · At/above {thr}<b>{pct(hi_f)}</b>of frames{" (exploratory)" if not m["view"]["supported"] else ""}</div>'
+                 f'<div>3 · Supported view<b>{"Yes" if m["view"]["supported"] else "No"}</b>{_e(str(m["view"]["declared"]))}</div>'
+                 f'<div>4 · Validated accuracy<b>Not evaluated</b>needs your own reference annotations</div></div>')
         return (CSS + banner + f'<div class="hs hs-ok"><div class="hs-step">Done — here are your results</div><div>{headline}</div>'
-                '<div class="hs-muted" style="margin-top:4px">This shows how often the model found landmarks, <b>not</b> whether they are in the right place. '
+                '<div class="hs-muted" style="margin-top:4px">These numbers describe what the model returned, <b>not</b> whether the points are in the right place. '
                 'Accuracy has not been measured, and nothing here is a health assessment.</div>' +
                 "".join(f'<div class="hs-muted" style="margin-top:4px">• {n_}</div>' for n_ in notes) + f"</div>{cards}")
 
-    def _show_results(self, s: colab.Settings, conv: dict | None) -> None:
+    def _section(self, name: str, build: Callable):
+        """Build one part of the results page. A failure is recorded and replaced by a visible notice; it never propagates."""
+        from IPython.display import HTML
+
+        try:
+            out = build()
+            size = len(getattr(out, "value", "") or "")
+            if size > MAX_SECTION_BYTES:  # a single multi-megabyte widget message is the most likely way a phone browser or Colab frontend drops a page
+                raise MemoryError(f"this part of the page would be {size / 1e6:.0f} MB; limit {MAX_SECTION_BYTES / 1e6:.0f} MB")
+            return out
+        except Exception as e:  # noqa: BLE001
+            self.render_errors.append((name, e))
+            tb = "".join(traceback.format_exception(type(e), e, e.__traceback__))[-2000:]
+            return HTML(CSS + f'<div class="hs hs-error"><div class="hs-step">“{_e(name)}” could not be drawn</div><div>Your analysis is safe and saved; only this part of the '
+                        f'page failed. Press “Redraw results” to try again.</div><details><summary>Technical details</summary><pre>{_e(tb)}</pre></details></div>')
+
+    def _render_results(self) -> None:
+        """Draw summary, best frame, videos, dashboard and technical details from the files on disk. Reads only; deletes nothing; callable repeatedly."""
         from IPython.display import HTML, display
 
-        from hamstersense.dashboard.widgets import build_dashboard
+        from hamstersense.dashboard import html as H
+        from hamstersense.dashboard.widgets import build_dashboard, playback_html
 
-        w = self.w
-        run = D.load_run(self.result["run_dir"])
-        full = w.Layout(width="100%")
-        self.report_btn = w.Button(description="Save report (HTML)", layout=full)
-        self.zip_btn = w.Button(description="Save everything (ZIP)", layout=full)
-        for b in (self.report_btn, self.zip_btn):
-            b.add_class("hs-link")
-        self.report_btn.on_click(lambda _b: self._on_save("report"))
-        self.zip_btn.on_click(lambda _b: self._on_save("zip"))
-        # Everything that can fail is built BEFORE entering the Output widget: ipywidgets' Output swallows exceptions raised inside ``with``.
-        summary = HTML(self.summary_html(run, s, conv))
-        dashboard = build_dashboard(run, self.result["original_playback"], self.result["annotated_playback"], s.view_threshold)
-        keep = HTML(CSS + '<div class="hs hs-card"><div class="hs-step">Keep your results (optional)</div><div class="hs-muted">The report is one file with '
-                    "charts and numbers, without your video. The ZIP also holds all data files, and your video only if you chose that under Advanced.</div></div>")
+        s, conv, res = self.settings, self.conv, self.result
+        holder: dict = {}
+
+        def load():
+            holder["run"] = D.load_run(res["run_dir"])
+            return None
+
+        self._section("Reading the analysis files", load)
+        run = holder.get("run")
+        parts = []
+        if run is not None:
+            parts.append(self._section("Summary", lambda: HTML(self.summary_html(run, s, conv))))
+            parts.append(self._section("Best frame", lambda: HTML(CSS + '<div class="hs hs-card">' + H.view_banner_html(run) + H.best_frame_html(run) + "</div>")))
+            parts.append(self._section("Videos", lambda: HTML(CSS + '<div class="hs hs-card"><div class="hs-step">Your videos</div>' + playback_html(res["original_playback"], res["annotated_playback"]) + "</div>")))
+            parts.append(self._section("Dashboard", lambda: build_dashboard(run, res["original_playback"], res["annotated_playback"], s.view_threshold, include_playback=False)))
+            parts.append(self._section("Technical details", lambda: HTML(CSS + '<div class="hs hs-card">' + H.technical_html(run) + "</div>")))
+        else:
+            parts.append(HTML(CSS + '<div class="hs hs-ok"><div class="hs-step">The analysis finished</div><div class="hs-muted">The detailed results page could not be drawn, '
+                              "but your analysis files are saved (use the download button above).</div></div>"))
         foot = HTML(CSS + f'<div class="hs hs-muted">Want to measure accuracy with your own annotations? Use the <a href="{EXPERT_NOTEBOOK}" target="_blank" rel="noopener">expert notebook</a>. '
                     "Code: Apache-2.0 · model weights: separate licence · research prototype.</div>")  # fmt: skip
-        buttons = w.VBox([self.report_btn, self.zip_btn], layout=full)
+        # ipywidgets' Output swallows exceptions raised inside ``with``: every display is wrapped so that a failure is recorded, not lost.
         with self.results:
-            display(summary)
-            display(dashboard)
-            display(keep)
-            display(buttons)
-            display(self.actions_out)
-            display(foot)
-        self.results_shown = True
+            for i, part in enumerate(parts + [foot]):
+                try:
+                    display(part)
+                except Exception as e:  # noqa: BLE001
+                    self.render_errors.append((f"display part {i}", e))
+                    display(HTML(f'<div class="hs hs-error">Part {i} of the results could not be shown: {_e(colab.explain_error(e))}</div>'))
+        self.results_shown = run is not None
 
     @_safe
     def _on_save(self, what: str) -> None:
         self.save(what)
 
     def save(self, what: str) -> Path | None:
-        """Create the optional report/ZIP on demand and offer it for download (Colab) or print its location."""
+        """``zip``: (re)offer the persisted ZIP, creating it again if it is missing. ``report``: build the optional HTML report. Independent of each other."""
         from IPython.display import HTML, display
 
         if self.result is None or self.settings is None:
@@ -557,16 +690,28 @@ class App:
         with self.actions_out:
             try:
                 work, run = self.result["work"], self.result["run_dir"]
-                report = colab.make_report(run, work, self.settings)
-                path = report if what == "report" else colab.make_bundle(run, work, self.settings, None, self.result["video"], report)
+                if what == "report":
+                    path = colab.make_report(run, work, self.settings)
+                elif what in ("original", "annotated"):
+                    play = self.result["original_playback"] or self.result["video"] if what == "original" else self.result["annotated_playback"] or Path(run) / "annotated.mp4"
+                    path = Path(play)
+                    if not path.is_file():
+                        raise FileNotFoundError(f"{path.name} is not available")
+                else:
+                    if not self.persisted or not Path(self.persisted["zip"]).is_file():
+                        self.persisted = colab.persist_results(run, work, self.settings, self.root / "results", self.result["video"])
+                        self._update_downloads()
+                    path = Path(self.persisted["zip"])
                 if colab.in_colab():
                     from google.colab import files
 
                     files.download(str(path))
-                display(HTML(f'<div class="hs hs-muted">Saved: <code>{_e(path.name)}</code> ({path.stat().st_size / 1e6:.1f} MB). If no download starts, find it in the Files panel.</div>'))
+                display(HTML(f'<div class="hs hs-muted">Saved: <code>{_e(path.name)}</code> ({path.stat().st_size / 1e6:.1f} MB) in <code>{_e(str(path.parent))}</code>. '
+                             "If no download starts, find it in the Files panel.</div>"))
                 return path
             except Exception as e:  # noqa: BLE001
-                display(HTML(f'<div class="hs hs-error">{_e(colab.explain_error(e))}</div>'))
+                display(HTML(f'<div class="hs hs-error">{_e(colab.explain_error(e))} Your analysis files and any earlier ZIP are not affected.</div>'))
+                self.last_error = e
                 return None
 
 

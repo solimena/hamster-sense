@@ -181,8 +181,14 @@ def read_pose_csv(path: str | Path, frame_size: tuple[int, int] | None = None) -
     return out
 
 
-def detection_summary(rows: list[dict], n_frames: int) -> dict:
-    """Counts of what the model actually returned. Describes output only, never accuracy or success."""
+def detection_summary(rows: list[dict], n_frames: int, view_supported: bool = True, threshold: float | None = None) -> dict:
+    """Counts of what the model actually returned, kept apart from view eligibility. Describes output only, never accuracy or success.
+
+    Four different things are reported and must not be mixed up:
+    raw detection (the model returned a coordinate), raw confidence at/above the threshold (an exploratory statistic that does not
+    depend on the camera view), supported-view eligibility (a property of the declared setup, not of the model) and accepted
+    keypoints (both of the above, i.e. valid=true). Anatomical accuracy is not computed here at all.
+    """
     per: dict[int, set[str]] = {}
     for r in rows:
         per.setdefault(r["frame_index"], set()).add(r["status"])
@@ -191,8 +197,13 @@ def detection_summary(rows: list[dict], n_frames: int) -> dict:
     any_ok = sum(1 for s in per.values() if "ok" in s)
     no_det = sum(1 for s in per.values() if s == {"no_detection"})
     not_proc = sum(1 for s in per.values() if s == {"not_processed"})
+    raw_rows = [r for r in rows if r.get("x_px") is not None and r.get("confidence") is not None]
+    at_thr = [r for r in raw_rows if threshold is not None and r["confidence"] >= threshold]
+    frames_at = len({r["frame_index"] for r in at_thr})
     if any_raw == 0:
         outcome = "zero_detections"
+    elif not view_supported:
+        outcome = "detections_present_view_unsupported"
     elif any_ok == 0:
         outcome = "detections_present_none_accepted"
     else:
@@ -200,11 +211,17 @@ def detection_summary(rows: list[dict], n_frames: int) -> dict:
     return {
         "frames_total": n_frames,
         "frames_with_any_raw_keypoint": any_raw,
+        "raw_keypoints_total": len(raw_rows),
+        "raw_keypoints_possible": len(rows),
+        "confidence_threshold": threshold,
+        "frames_with_raw_keypoint_at_or_above_threshold": frames_at if threshold is not None else None,
+        "raw_keypoints_at_or_above_threshold": len(at_thr) if threshold is not None else None,
+        "view_supported": bool(view_supported),
         "frames_with_accepted_keypoint": any_ok,
         "frames_no_detection": no_det,
         "frames_not_processed": not_proc,
         "accepted_keypoints_total": sum(1 for r in rows if r["valid"]),
         "outcome": outcome,
-        "note": "describes model output only; a non-empty CSV or accepted keypoints are not evidence of "
-                "correct detection or accuracy, and zero detections is a valid outcome to record",
+        "note": "describes model output only; raw coverage, threshold coverage, view eligibility and accepted keypoints are different measures. "
+                "A non-empty CSV or accepted keypoints are not evidence of correct detection or accuracy, and zero detections is a valid outcome to record",
     }  # fmt: skip

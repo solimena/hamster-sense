@@ -125,7 +125,7 @@ def test_demo_runs_without_upload_or_consent_and_shows_results(tmp_path):
     assert app.result is not None and app.error.value == "" and app.progress.value == ""
     assert app.results_shown  # results appear automatically, no further cell
     s = app.summary_html(__import__("hamstersense.dashboard.data", fromlist=["x"]).load_run(app.result["run_dir"]), app.settings, None)
-    assert "demo" in s and "Landmarks found" in s and "not</b> whether they are in the right place" in s and "health assessment" in s
+    assert "demo" in s and "1 · Raw detection" in s and "4 · Validated accuracy" in s and "not</b> whether the points are in the right place" in s and "health assessment" in s
     prov = json.loads((app.result["run_dir"] / "provenance_notebook.json").read_text())
     assert prov["settings"]["demo_mode"] is True and prov["commit"] == "c" * 40 and prov["app"] == "consumer-notebook"
     assert prov["weights_authorization"]["declared_by_user"] is None
@@ -274,17 +274,17 @@ def test_report_and_zip_are_optional_and_created_on_demand(tmp_path, synth_clip)
     consent(app)
     pick(app, synth_clip)
     work = app.result["work"]
-    assert not list(work.glob("*.zip")) and not list(work.glob("hamstersense_report_*.html"))  # nothing is generated unasked
+    assert not list(work.glob("hamstersense_report_*.html"))  # the report is only made on request ...
+    assert app.persisted and Path(app.persisted["zip"]).is_file() and Path(app.persisted["zip"]).parent == app.root / "results"  # ... the ZIP is saved at once
     rep = app.save("report")
     assert rep.is_file() and rep.suffix == ".html" and "<video" not in rep.read_text()
     z = app.save("zip")
     names = zipfile.ZipFile(z).namelist()
     assert "MANIFEST.json" in names and any(n.startswith("independent_frames/") for n in names) and not any(n.startswith("original_video/") for n in names)
-    import dataclasses
-
-    app.settings = dataclasses.replace(app.settings, zip_include_original_video=True)  # what the Advanced checkbox sets for a new run
-    z2 = app.save("zip")
-    assert any(n.startswith("original_video/") for n in zipfile.ZipFile(z2).namelist())
+    app.reset()
+    app.adv_zip_video.value = True  # the Advanced checkbox applies to the next analysis, whose ZIP is written right after inference
+    pick(app, synth_clip)
+    assert any(n.startswith("original_video/") for n in zipfile.ZipFile(app.persisted["zip"]).namelist())
 
 
 def test_path_input_in_advanced_uses_a_file_already_in_the_runtime(tmp_path, synth_clip):
@@ -308,7 +308,7 @@ def test_app_keeps_annotation_and_evaluation_out_of_the_default_flow():
     tree = ast.parse(src)
     imported = {n.module for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and n.module} | {a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
     assert not [m for m in imported if m.startswith(("hamstersense.annotate", "hamstersense.validation", "hamstersense.pose"))]
-    assert "evaluate" not in src.replace("evaluation", "").lower().replace("accuracy evaluation", "")
+    assert "evaluate_uploaded" not in src and "hamstersense.validation" not in src  # evaluation code is never called from the simple app
     assert "expert notebook" in src
 
 
@@ -415,10 +415,3 @@ def test_native_uploader_success_failure_and_cancel(tmp_path):
     assert "No video was selected" in cancel.status.value and not cancel.busy
 
 
-def test_results_are_built_before_the_output_widget_so_failures_are_not_swallowed(tmp_path, monkeypatch):
-    app = make_app(tmp_path)
-    import hamstersense.dashboard.widgets as DW
-
-    monkeypatch.setattr(DW, "build_dashboard", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("dashboard exploded")))
-    app.run_demo()
-    assert not app.results_shown and "dashboard exploded" in app.error.value  # a visible error, not an empty "success"

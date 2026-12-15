@@ -22,9 +22,13 @@ This module has not been executed against the real model in the development sand
 from __future__ import annotations
 
 import importlib
+import contextlib
 import inspect
+import io
+import logging
 import math
 import tempfile
+import warnings
 from pathlib import Path
 from typing import Any
 
@@ -98,6 +102,55 @@ def check_upstream_api(module: Any = None, allow_untested_version: bool = False)
             "runtime_tested": False}  # inference itself has NOT been exercised by this check  # fmt: skip
 
 
+class _capture:
+    """Collect what the upstream library writes to stdout/stderr (tqdm bars included), the ``logging`` module and ``warnings`` while it runs,
+    so the main views stay readable and the text is available in Technical details. Output written by C extensions straight to the OS file
+    descriptors cannot be captured this way; that limit is recorded in the result."""
+
+    def __enter__(self):
+        self._out, self._err = io.StringIO(), io.StringIO()
+        self._records: list[str] = []
+        outer = self
+
+        class _H(logging.Handler):
+            def emit(self, record):  # noqa: D401
+                outer._records.append(f"{record.levelname} {record.name}: {record.getMessage()}")
+
+        self._handler = _H(level=logging.DEBUG)
+        self._root = logging.getLogger()
+        self._old_level = self._root.level
+        self._root.addHandler(self._handler)
+        if self._root.level > logging.INFO or self._root.level == logging.NOTSET:
+            self._root.setLevel(logging.INFO)
+        self._stack = contextlib.ExitStack()
+        self._stack.enter_context(contextlib.redirect_stdout(self._out))
+        self._stack.enter_context(contextlib.redirect_stderr(self._err))
+        self._w = self._stack.enter_context(warnings.catch_warnings(record=True))
+        warnings.simplefilter("always")
+        return self
+
+    def __exit__(self, *exc):
+        self._stack.close()
+        self._root.removeHandler(self._handler)
+        self._root.setLevel(self._old_level)
+        return False
+
+    def result(self, max_chars: int) -> dict:
+        warn_lines = [f"WARNING {w.category.__name__}: {w.message} ({w.filename}:{w.lineno})" for w in self._w]
+        parts = []
+        for title, body in (("stdout", self._out.getvalue()), ("stderr", self._err.getvalue()), ("logging", "\n".join(self._records)), ("warnings", "\n".join(warn_lines))):
+            body = body.replace("\r", "\n")
+            if body.strip():
+                parts.append(f"===== {title} =====\n{body.rstrip()}\n")
+        text = "\n".join(parts)
+        truncated = len(text) > max_chars
+        if truncated:
+            half = max_chars // 2
+            text = text[:half] + f"\n\n... [{len(text) - max_chars} characters omitted] ...\n\n" + text[-half:]
+        return {"log_text": text or "(DeepLabCut wrote nothing to stdout, stderr, logging or warnings that could be captured)", "truncated": truncated,
+                "n_warnings": len(warn_lines), "note": "captured from Python streams, logging and warnings; output written directly to OS file descriptors is not captured"}  # fmt: skip
+
+
 def _finite(v: Any) -> bool:
     try:
         return v is not None and math.isfinite(float(v))
@@ -151,6 +204,13 @@ class DLCSuperAnimalTopViewMouse:
         self.allow_untested_version = allow_untested_version
         self.work_dir = Path(work_dir) if work_dir else None
         self._api: dict | None = None
+        self._diag: dict | None = None
+
+    MAX_LOG_CHARS = 400_000
+
+    def captured_output(self) -> dict | None:
+        """Everything DeepLabCut printed, logged or warned during the last ``predict`` (None before the first call)."""
+        return self._diag
 
     def info(self) -> ModelInfo:
         return ModelInfo(
@@ -189,7 +249,7 @@ class DLCSuperAnimalTopViewMouse:
             )
         import deeplabcut  # noqa: PLC0415 (optional heavy dependency)
 
-        with tempfile.TemporaryDirectory(dir=self.work_dir) as tmp:
+        with tempfile.TemporaryDirectory(dir=self.work_dir) as tmp, _capture() as cap:
             try:
                 results = deeplabcut.video_inference_superanimal(
                     [str(video.path)],
@@ -205,7 +265,10 @@ class DLCSuperAnimalTopViewMouse:
             except RuntimeError as e:
                 # Upstream raises RuntimeError when no individual is detected anywhere in the video.
                 if "No pose predictions" in str(e):
+                    self._diag = cap.result(self.MAX_LOG_CHARS)
                     return [FramePrediction(i, False, {}) for i in range(video.info.frame_count_decoded)]
+                self._diag = cap.result(self.MAX_LOG_CHARS)
                 raise
+        self._diag = cap.result(self.MAX_LOG_CHARS)
         df = results[str(video.path)]
         return parse_superanimal_dataframe(df, video.info.frame_count_decoded)
