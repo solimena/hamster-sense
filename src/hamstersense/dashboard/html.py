@@ -11,6 +11,7 @@ from hamstersense.schema import LIMITATIONS
 CSS = """
 body{font-family:'Inter','Segoe UI',system-ui,sans-serif;color:#2E3B2D;background:#FBF7EC;max-width:1100px;margin:0 auto;padding:12px 18px;line-height:1.45}
 h1{font-size:24px;font-weight:650}h2{font-size:18px;border-bottom:1px solid #E2DAC3;padding-bottom:4px;margin-top:28px}h3{font-size:15px}
+img,video,canvas,svg{max-width:100%;height:auto}.hs-scroll{overflow-x:auto;max-width:100%;-webkit-overflow-scrolling:touch}
 table{border-collapse:separate;border-spacing:0;margin:8px 0;font-size:13px;border:1px solid #E2DAC3;border-radius:12px;overflow:hidden;background:#FFFDF7}
 td,th{border-bottom:1px solid #EFE9D6;padding:5px 10px;text-align:left}th{background:#EEF3E8;color:#3E5A3C;font-weight:600}
 .num{text-align:right;font-variant-numeric:tabular-nums}
@@ -34,7 +35,7 @@ def _pct(v):
 def _table(headers, rows, num_cols=()):
     h = "".join(f"<th>{esc(str(x))}</th>" for x in headers)
     body = "".join("<tr>" + "".join(f'<td class="{"num" if i in num_cols else ""}">{esc(str(c))}</td>' for i, c in enumerate(r)) + "</tr>" for r in rows)
-    return f"<table><tr>{h}</tr>{body}</table>"
+    return f'<div class="hs-scroll"><table><tr>{h}</tr>{body}</table></div>'  # wide tables scroll inside their card instead of overflowing a phone screen
 
 
 def concepts_html() -> str:

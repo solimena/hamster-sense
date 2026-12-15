@@ -86,15 +86,16 @@ def test_initial_screen_is_minimal_and_nothing_is_assumed(tmp_path):
     assert "No GPU found" in app.header.value and "not a health check" in app.header.value
     gpu = make_app(tmp_path, gpu={"cuda_available": True, "gpu": "Tesla T4", "torch_error": None, "guidance": ""})
     assert "GPU ready · Tesla T4" in gpu.header.value  # GPU detected automatically
-    assert "#FBF7EC" in app.header.value and "#5F8A5C" in A.CSS and "border-radius:18px" in A.CSS  # ivory / sage / rounded cards
+    assert "#FBF7EC" in A.CSS and "#3E5A3C" in A.CSS and "border-radius:16px" in A.CSS  # ivory / sage / rounded cards
 
 
 def test_advanced_section_holds_the_technical_settings_and_hides_licence_bypass(tmp_path):
     app = make_app(tmp_path)
     adv = {id(x) for x in walk(app.advanced)}
-    for knob in (app.adv_session, app.adv_conf, app.adv_view, app.adv_n, app.adv_seed, app.adv_review, app.adv_zip_video, app.adv_path):
+    for knob in (app.adv_session, app.adv_conf, app.adv_view, app.adv_n, app.adv_seed, app.adv_review, app.adv_zip_video):
         assert id(knob) in adv
     assert id(app.hosted) not in adv and id(app.auth) not in adv  # consents can't be hidden in Advanced
+    assert id(app.adv_path) not in adv and id(app.adv_path) in {id(x) for x in walk(app.other)}  # the file-path fallback is an "other ways" option, not a technical knob
     assert "expert notebook" in app.advanced.children[0].children[0].value
 
 
@@ -317,3 +318,107 @@ def test_every_friendly_stage_label_is_human_and_covers_pipeline_stages():
                 "rendering annotated video and review frames", "playback", "done"):
         t = A.friendly_stage(raw)
         assert t != "Working" and "_" not in t and t[0].isupper(), raw
+
+
+# ------------------------------------------------------------------ upload lifecycle: nothing fails silently (round 5)
+def test_standard_picker_accepts_any_video_type_so_ios_offers_the_photo_library(tmp_path):
+    app = make_app(tmp_path)
+    assert app.upload.accept == "video/*"  # extension lists make iOS Safari hide the Photos library
+
+
+def test_every_control_is_full_width_for_phones(tmp_path):
+    import ipywidgets as w
+
+    app = make_app(tmp_path)
+    for x in walk(app.root_widget):
+        if isinstance(x, (w.Button, w.FileUpload, w.Dropdown, w.ToggleButtons, w.Text, w.IntText, w.FloatSlider, w.IntSlider)):
+            assert x.layout.width in ("100%", None) and x.layout.width != "230px", (type(x).__name__, x.layout.width)
+            assert x.layout.width == "100%", type(x).__name__
+    assert "hs-app" in app.root_widget._dom_classes
+
+
+def test_demo_is_not_part_of_the_real_video_step(tmp_path):
+    app = make_app(tmp_path)
+    assert id(app.demo_btn) not in {id(x) for x in walk(app.q3)} and id(app.demo_btn) in {id(x) for x in walk(app.demo_card)}
+    assert "not your video" in app.demo_card.children[0].value and "not a real analysis" in app.demo_card.children[0].value
+    app.run_demo()
+    assert app.settings.demo_mode and app.settings.weights_authorization == colab.NO_AUTHORIZATION
+
+
+def test_empty_upload_is_reported_not_ignored(tmp_path):
+    app = make_app(tmp_path, _BlobAdapter())
+    consent(app)
+    app.upload.value = ({"name": "empty.mp4", "type": "video/mp4", "size": 0, "content": memoryview(b""), "last_modified": datetime.now()},)
+    assert "empty" in app.error.value and "0 bytes" in app.error.value and not app.busy
+
+
+def test_an_upload_while_busy_is_acknowledged(tmp_path):
+    app = make_app(tmp_path)
+    app.busy = True
+    app.upload.value = ({"name": "x.mp4", "type": "video/mp4", "size": 3, "content": memoryview(b"abc"), "last_modified": datetime.now()},)
+    assert "Still working" in app.status.value
+
+
+def test_exceptions_in_any_callback_become_visible_messages(tmp_path, monkeypatch):
+    app = make_app(tmp_path)
+    monkeypatch.setattr(app, "_ingest", lambda *a: (_ for _ in ()).throw(RuntimeError("boom in callback")))
+    consent(app)
+    app.upload.value = ({"name": "x.mp4", "type": "video/mp4", "size": 3, "content": memoryview(b"abc"), "last_modified": datetime.now()},)
+    assert "That didn’t work" in app.error.value and "boom in callback" in app.error.value and not app.busy  # shown, and the app is usable again
+    assert app.restart_btn.layout.display != "none"
+
+
+def test_missing_file_path_is_reported(tmp_path):
+    app = make_app(tmp_path)
+    consent(app)
+    app.adv_path.value = str(tmp_path / "nope.mp4")
+    app._on_path()
+    assert "No file was found" in app.error.value
+    app.adv_path.value = ""
+    app._on_path()
+    assert "No file was found" in app.error.value
+
+
+def _native_app(tmp_path, uploader):
+    return A.App(tmp_path / "root", {"repo_ref": "t", "commit": "c" * 40, "expected_commit": "c" * 40}, lambda s, g: _BlobAdapter(), gpu=NO_GPU,
+                 native_uploader=uploader, use_native_upload=True)  # fmt: skip
+
+
+def test_native_uploader_is_primary_in_colab_and_the_standard_picker_is_the_fallback(tmp_path):
+    app = _native_app(tmp_path, lambda: None)
+    in_other = {id(y) for y in walk(app.other)}
+    assert app.pick_btn in list(walk(app.q3)) and id(app.pick_btn) not in in_other
+    assert not [x for x in walk(app.q3) if x is app.upload and id(x) not in in_other]  # the standard picker is not on the main path
+    assert id(app.upload) in {id(x) for x in walk(app.other)}  # fallback lives under "Other ways to add a video"
+    assert app.pick_btn.disabled and not app.demo_btn.disabled  # same consent gating
+
+
+@needs_ff
+def test_native_uploader_success_failure_and_cancel(tmp_path):
+    clip = make_phone_clip(tmp_path / "phone.mp4")
+    ok = _native_app(tmp_path / "a", lambda: ("phone.mp4", clip.read_bytes()))
+    consent(ok)
+    ok._on_pick()
+    assert ok.results_shown and ok.error.value == "" and "phone.mp4" in ok.file_label and ("KB" in ok.file_label or "MB" in ok.file_label)
+
+    def boom():
+        raise RuntimeError("no uploader here")
+
+    bad = _native_app(tmp_path / "b", boom)
+    consent(bad)
+    bad._on_pick()  # ipywidgets' Output swallows exceptions inside ``with`` -> must still be reported
+    assert "file chooser could not be used" in bad.error.value and "no uploader here" in bad.error.value and bad.other.selected_index == 0 and not bad.busy
+
+    cancel = _native_app(tmp_path / "c", lambda: None)
+    consent(cancel)
+    cancel._on_pick()
+    assert "No video was selected" in cancel.status.value and not cancel.busy
+
+
+def test_results_are_built_before_the_output_widget_so_failures_are_not_swallowed(tmp_path, monkeypatch):
+    app = make_app(tmp_path)
+    import hamstersense.dashboard.widgets as DW
+
+    monkeypatch.setattr(DW, "build_dashboard", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("dashboard exploded")))
+    app.run_demo()
+    assert not app.results_shown and "dashboard exploded" in app.error.value  # a visible error, not an empty "success"

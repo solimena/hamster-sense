@@ -57,8 +57,8 @@ def build_dashboard(run: D.RunData, original_playback: Path | None = None, annot
             display(F.confidence_figure(run, lms, slider.value))
         rows = "".join(f"<tr><td>{lm}</td><td>{(v := D.threshold_view(run, lm, slider.value))['at_or_above']} of {v['frames_with_value']}</td>"
                        f"<td>{H._pct(v['fraction_of_all_frames'])}</td></tr>" for lm in lms)  # fmt: skip
-        stats.value = ("<table><tr><th>landmark</th><th>frames with a value at/above the view threshold</th><th>of all frames</th></tr>" + rows +
-                       "</table><i>Display statistic only; it is not detection coverage and not accuracy.</i>")  # fmt: skip
+        stats.value = ('<div class="hs-scroll"><table><tr><th>landmark</th><th>frames with a value at/above the view threshold</th><th>of all frames</th></tr>' + rows +
+                       "</table></div><i>Display statistic only; it is not detection coverage and not accuracy.</i>")  # fmt: skip
 
     slider.observe(redraw, names="value")
     sel.observe(redraw, names="value")

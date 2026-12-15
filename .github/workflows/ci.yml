@@ -25,7 +25,11 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements-ci.txt
           pip install --no-deps -e .
-      - name: Run deterministic synthetic tests (no network, no model downloads)
+      - name: Browser available for the UI tests
+        run: google-chrome --version
+      - name: Run deterministic synthetic tests (no network, no model downloads); UI tests use a real headless Chrome
+        env:
+          HAMSTERSENSE_REQUIRE_BROWSER: "1"  # a missing browser is a failure here, not a silent skip
         run: python -m pytest -q -rs
       - name: Synthetic end-to-end CLI run
         run: python -m hamstersense synthetic-demo --out "$RUNNER_TEMP/demo"

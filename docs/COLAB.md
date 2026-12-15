@@ -10,10 +10,17 @@ Things that can only be learned in Colab (install time and any package conflicts
 1. Open the notebook in Colab (it connects when you run a cell).
 2. Press **▶** on the single cell. Its code is hidden. It downloads the reviewed code version, installs everything, detects the GPU and shows the app.
 3. Answer **how the video was filmed**, tick the **upload confirmation**, choose **how you may use the model**, then **Choose a video**.
-4. Processing starts by itself; a progress bar says what is happening.
+4. The file name and size are shown at once; processing starts by itself when the video has arrived, with a progress bar and plain-language stages.
 5. The **results appear in the same place**; nothing else to run. Report and ZIP downloads are optional buttons below the results.
 
-"Try a demo" runs the whole thing on a synthetic clip with a stand-in model (no upload, no weights, no permissions needed). It tests the software, not an animal.
+The **demo** is a separate card at the bottom (not part of the three steps): it runs on a made-up clip with a stand-in model, needs no upload, weights or permissions, and its results carry a "DEMO" banner. It tests the software, not an animal.
+
+## On a phone (layout, colours, uploading)
+- **Layout:** one column; every control is full width, labels wrap instead of being cut, targets are >= 44 px, text fields >= 16 px (so iOS does not zoom). Checked in a real browser at 320, 375, 390 and 430 px.
+- **Colours:** every text, button, input and accordion colour is set explicitly (selected, disabled and focused states included), so Colab's light and dark themes both give the same ivory card with dark text.
+- **Choosing the video, in order of preference:** (1) inside Colab the main button uses **Colab's own uploader** (`google.colab.files.upload`, which sends the file in chunks and shows its own progress); (2) under *Other ways to add a video*: the standard ipywidgets picker, which sends the whole file as **one message without progress** and has documented limits for large files, and the path of a file already in the runtime (for example from Google Drive). If Colab's chooser fails, the error is shown and *Other ways* opens by itself. The standard picker accepts `video/*`, so iOS offers the Photos library.
+- **Feedback:** the browser acknowledges a chosen file immediately (name, size, "keep this screen open"), then the app shows "Received ...", then the progress bar. Every callback is wrapped: an exception anywhere in the upload/processing lifecycle becomes a visible message with collapsed technical details. (ipywidgets' `Output` swallows exceptions raised inside `with`; the app never relies on that.)
+- **Not verified:** iOS Safari itself and Colab's real widget frame (see `docs/TESTING.md`): tests use headless Chrome with phone emulation, which is not Safari. Whether `files.upload()` can be called from a widget callback in Colab is **untested**; the fallbacks exist for that reason. Large phone videos: send a 10-30 s clip.
 
 ## What you are asked, and why
 - **Camera view** (never assumed): landmarks are only marked valid for a fixed camera looking straight down. For other views the positions are shown but marked not valid.
@@ -52,4 +59,5 @@ A test checks that `REVIEWED_COMMIT` is a full SHA, an ancestor of the notebook'
 - *Setup didn't finish:* check the connection and press ▶ again; if it persists, **Runtime ▸ Restart session**, then ▶. (A package conflict after installing DeepLabCut is possible and is exactly what only a real Colab run can reveal.)
 - *No GPU found:* **Runtime ▸ Change runtime type ▸ GPU**, then ▶ again.
 - *The video could not be used:* upload one MP4/MOV; re-export from your phone if conversion fails.
+- *Nothing happens after choosing a video:* wait for the "Selected ..." message to turn into "Received ..." (large files can take minutes on mobile data). If it does not, open *Other ways to add a video*, or trim the clip.
 - *Playback unavailable:* ffmpeg/libx264 missing; the analysis and downloads still work.
