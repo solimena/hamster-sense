@@ -19,7 +19,7 @@ import numpy as np
 from hamstersense.io.video import VideoReader
 from hamstersense.pose.protocol import AdapterUnavailable, FramePrediction, ModelInfo, RawKeypoint
 
-SYNTHETIC_LANDMARKS = ("snout", "left_ear", "right_ear", "torso_center", "tail_base")
+SYNTHETIC_LANDMARKS = ("snout", "left_ear_base", "right_ear_base", "torso_center", "tail_base")
 SIDECAR_SUFFIX = ".synthetic.json"
 
 
@@ -33,7 +33,7 @@ class SyntheticSpec:
     noise_px: float = 1.0
     occluded_frames: tuple[int, int] = (30, 40)  # [start, stop): landmarks missing
     no_detection_frames: tuple[int, int] = (50, 55)  # [start, stop): no detection
-    low_conf_frames: tuple[int, int] = (60, 70)  # [start, stop): right_ear low confidence
+    low_conf_frames: tuple[int, int] = (60, 70)  # [start, stop): right_ear_base low confidence
     low_conf_value: float = 0.15
     high_conf_value: float = 0.9
 
@@ -52,8 +52,8 @@ def truth_landmarks(spec: SyntheticSpec, i: int) -> dict[str, tuple[float, float
     L = 28.0
     return {
         "snout": (px + hx * L, py + hy * L),
-        "left_ear": (px + hx * 14 + nx * 8, py + hy * 14 + ny * 8),
-        "right_ear": (px + hx * 14 - nx * 8, py + hy * 14 - ny * 8),
+        "left_ear_base": (px + hx * 14 + nx * 8, py + hy * 14 + ny * 8),
+        "right_ear_base": (px + hx * 14 - nx * 8, py + hy * 14 - ny * 8),
         "torso_center": (px, py),
         "tail_base": (px - hx * L, py - hy * L),
     }
@@ -139,7 +139,7 @@ class SyntheticAdapter:
                     continue
                 x, y = truth[name][0] + noise[k, 0], truth[name][1] + noise[k, 1]
                 conf = spec.high_conf_value
-                if name == "right_ear" and spec.low_conf_frames[0] <= i < spec.low_conf_frames[1]:
+                if name == "right_ear_base" and spec.low_conf_frames[0] <= i < spec.low_conf_frames[1]:
                     conf = spec.low_conf_value
                 kps[name] = RawKeypoint(float(x), float(y), float(conf))
             yield FramePrediction(i, True, kps)

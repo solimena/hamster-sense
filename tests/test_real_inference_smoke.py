@@ -1,11 +1,15 @@
 """Real-model smoke test: NEVER part of CI. Skipped unless a user-provided clip is supplied.
 
-    HAMSTERSENSE_SMOKE_VIDEO=/path/to/private_clip.mp4 pytest -m real_inference -rs
+    HAMSTERSENSE_SMOKE_VIDEO=/path/to/private_clip.mp4 \\
+    HAMSTERSENSE_SMOKE_CAMERA_VIEW=top_down_fixed pytest -m real_inference -rs -s
 
-Requires `pip install -e .[dlc]` and network access to download weights (academic, non-commercial license).
-It only checks that inference runs and exports parse; it makes NO accuracy claim. Record the outcome by hand.
+Requires `pip install -e .[dlc]` and network access to download weights (academic, non-commercial license, see
+docs/DEPENDENCIES.md). The camera view must be declared by you (default: unknown, which is flagged, not assumed).
+The test only checks that inference RUNS and that detections are COUNTED; a non-empty CSV is not a detection and
+zero detections is a valid outcome. It makes no accuracy claim. Record the printed outcome by hand.
 """
 
+import json
 import os
 
 import pytest
@@ -13,14 +17,18 @@ import pytest
 pytestmark = pytest.mark.real_inference
 
 VIDEO = os.environ.get("HAMSTERSENSE_SMOKE_VIDEO")
+VIEW = os.environ.get("HAMSTERSENSE_SMOKE_CAMERA_VIEW", "unknown")
 
 
 @pytest.mark.skipif(not VIDEO, reason="NOT RUN: no user-provided clip (set HAMSTERSENSE_SMOKE_VIDEO)")
-def test_dlc_runs_on_user_clip(tmp_path):
+def test_dlc_runs_on_user_clip_and_counts_detections(tmp_path):
     from hamstersense.pipeline import run_pipeline
     from hamstersense.pose.dlc import DLCSuperAnimalTopViewMouse
-    from hamstersense.report.exports import read_pose_csv
 
-    meta = run_pipeline(VIDEO, tmp_path, DLCSuperAnimalTopViewMouse(), camera_view="top_down_fixed")
-    rows = read_pose_csv(tmp_path / "pose.csv")
-    assert meta["model"]["is_scientific_inference"] and rows
+    meta = run_pipeline(VIDEO, tmp_path, DLCSuperAnimalTopViewMouse(), camera_view=VIEW)
+    ds = json.loads((tmp_path / "quality_summary.json").read_text())["detection_summary"]
+    print("SMOKE OUTCOME:", json.dumps({"camera_view": VIEW, **ds}))
+    assert meta["model"]["is_scientific_inference"]
+    assert ds["outcome"] in ("zero_detections", "detections_present_none_accepted", "accepted_keypoints_present")
+    assert ds["frames_total"] == meta["video"]["frame_count_decoded"]
+    assert ds["accepted_keypoints_total"] >= 0

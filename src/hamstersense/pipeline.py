@@ -17,6 +17,7 @@ from hamstersense.pose.protocol import PoseEstimator
 from hamstersense.quality.checks import QualityConfig, assess_frame
 from hamstersense.report.exports import (
     build_pose_rows,
+    detection_summary,
     write_json,
     write_pose_csv,
     write_quality_csv,
@@ -73,7 +74,8 @@ def run_pipeline(
     model = adapter.info()
     predictions = list(adapter.predict(video))
     model = adapter.info()  # re-read: adapters may record upstream API details during predict()
-    rows = build_pose_rows(session_id, video.info.timestamps_s, predictions, model, camera_view, confidence_threshold)
+    rows = build_pose_rows(session_id, video.info.timestamps_s, predictions, model, camera_view, confidence_threshold,
+                          frame_size=(video.info.width, video.info.height))
 
     out.mkdir(parents=True, exist_ok=True)
     write_pose_csv(out / "pose.csv", rows)
@@ -81,9 +83,9 @@ def run_pipeline(
     review = select_review_frames(rows, video.info.frame_count_decoded, review_frames_n)
     write_annotated_outputs(video, rows, out / "annotated.mp4", out / "review_frames", review, session_id)
     with open(out / "review_frames" / "index.csv", "w") as f:
-        f.write("frame_index,reason\n")
+        f.write("frame_index,reason,sample_kind\n")
         for i, why in review.items():
-            f.write(f"{i},{why}\n")
+            f.write(f"{i},{why},model_informed\n")
 
     n_frames = video.info.frame_count_decoded
     status_counts = Counter(r["status"] for r in rows)
@@ -108,6 +110,7 @@ def run_pipeline(
         "checks_unknown_or_not_implemented": not_implemented,
         "quality_thresholds": quality_config.to_dict(),
         "pose_status_counts": dict(sorted(status_counts.items())),
+        "detection_summary": detection_summary(rows, n_frames),
         "per_landmark": per_lm,
         "metrics": {
             "physical_units": "unavailable: spatial calibration absent",

@@ -3,7 +3,7 @@
 ## Upstream API verification (DeepLabCut)
 Verified **2026-12-15** by reading the source of the `deeplabcut==3.0.3` wheel from PyPI (latest release then).
 The package was **not imported or executed** (heavy torch stack; Hugging Face blocked in the dev sandbox).
-`hamstersense check-upstream` re-checks the *installed* package against the same expectations at run time.
+`hamstersense check-upstream` re-checks the *installed* package against the same expectations at run time; it is a **signature inspection only** (`runtime_tested: false`), not a test of inference.
 
 | Item | Verified value (3.0.3) |
 |---|---|
@@ -21,19 +21,23 @@ are treated as missing), and whether DeepLabCut's decoder applies video rotation
 ## Tested versions
 | Context | Python | numpy | opencv-python-headless | pytest | pandas | deeplabcut | Result |
 |---|---|---|---|---|---|---|---|
-| CI / dev sandbox (CPU, no model) | 3.13 | 2.5.3 | 5.0.0.93 | 9.1.1 | 3.0.5 | not installed | see PR |
-| Colab + GPU, real inference | – | – | – | – | – | 3.0.3 (target) | **PENDING, not run** |
+| CI / dev sandbox (CPU, no model) | 3.13 | 2.5.3 | 5.0.0.93 | 9.1.1 | 3.0.5 | not installed | see PR (package API inspected only) |
+| Colab + GPU, real inference | – | – | – | – | – | 3.0.3 (target) | **PENDING, not run** (the notebook prints and saves the real versions) |
 
 pandas is used only by the result-format fixture test. `deeplabcut 3.0.3` itself requires `pandas<3`; the CI pin does
 not install it. Record the real Colab environment here after the first run.
 
-## Licenses (flag before any redistribution; not legal advice)
-| Component | License | Note |
+## Licenses (code and model weights are separate; not legal advice)
+| Component | License | Notes |
 |---|---|---|
-| hamstersense (this repo) | **not yet selected** | no `LICENSE` file; `pyproject.toml` declares none |
-| deeplabcut 3.0.3 | LGPL-3.0-or-later (package metadata) | optional extra, not vendored |
-| SuperAnimal-TopViewMouse weights | "Modified MIT" per the Hugging Face model card (2026-12-14 copy): academic, non-commercial use only; no deliberate harm to animals; commercial use needs a separate license | never committed or redistributed; downloaded by the user |
-| numpy, opencv-python-headless, pytest, pandas | check each package's own metadata before redistribution | |
+| HamsterSense source code (this repository) | **Apache-2.0** (`LICENSE`, `pyproject.toml`) | applies to the code in this repository **only**; chosen by the project owner |
+| SuperAnimal-TopViewMouse **weights** | **"Modified MIT"** per the [model card](https://huggingface.co/mwmathis/DeepLabCutModelZoo-SuperAnimal-TopViewMouse) (copy retrieved 2026-12-14) | **not** covered by Apache-2.0; academic, non-commercial use only; must not be used to deliberately harm animals; commercial use needs a separate license from the licensors. The card does not say whether private or hobby use counts as academic/non-commercial, so it must not be assumed: ask the licensors (contact on the card) if unsure. Never committed, vendored or redistributed here; the user downloads them at run time |
+| deeplabcut 3.0.3 | LGPL-3.0-or-later (package metadata) | optional extra, imported at run time, not vendored |
+| numpy, opencv-python-headless, pytest, pandas | check each package's own metadata | not vendored |
+
+Keeping the layers apart: the Apache-2.0 grant does not extend to weights, datasets, DeepLabCut or any output derived from a model;
+users are responsible for the terms of every component they install or download. Do not add weights, model outputs or user footage to the repository
+(`.gitignore` and a CI test enforce this for common file types).
 
 Model revision: the upstream API does not expose the Hugging Face file revision, and the model card lists none.
 Exports record `revision: "unrecorded"`; note the download date and file hashes manually.

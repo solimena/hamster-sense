@@ -53,10 +53,13 @@ NATIVE_LANDMARKS = (
     "left_hip", "right_shoulder", "right_midside", "right_hip", "tail_end", "head_midpoint",
 )  # fmt: skip
 
+MODEL_CARD_URL = "https://huggingface.co/mwmathis/DeepLabCutModelZoo-SuperAnimal-TopViewMouse"
 LICENSE_NOTE = (
-    "deeplabcut: LGPL-3.0-or-later. SuperAnimal-TopViewMouse weights: 'Modified MIT' per the Hugging Face "
-    "model card (academic, non-commercial use only; no deliberate harm to animals; commercial use needs "
-    "a separate license). Weights are downloaded by the user at run time and never redistributed here."
+    "Model weights are NOT covered by the HamsterSense Apache-2.0 code license. SuperAnimal-TopViewMouse weights: "
+    f"'Modified MIT' per the model card ({MODEL_CARD_URL}): academic, non-commercial use only; must not be used to "
+    "deliberately harm animals; the card does not say whether private/hobby use qualifies, so check with the licensors "
+    "before relying on it. deeplabcut itself: LGPL-3.0-or-later. Weights are downloaded by the user at run time and "
+    "never redistributed here."
 )
 
 
@@ -89,7 +92,9 @@ def check_upstream_api(module: Any = None, allow_untested_version: bool = False)
             "re-verify the API and pass allow_untested_version=True to proceed at your own risk"
         )
     return {"deeplabcut_version": version, "tested_version": TESTED_DLC_VERSION, "matches_tested": matches,
-            "signature_ok": True}  # fmt: skip
+            "signature_ok": True,
+            "check_kind": "signature_inspection_only",
+            "runtime_tested": False}  # inference itself has NOT been exercised by this check  # fmt: skip
 
 
 def _finite(v: Any) -> bool:

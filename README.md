@@ -2,7 +2,7 @@
 
 Open-source research prototype for non-invasive video-based monitoring of pet hamster activity, pose and individual behavioural changes.
 
-**Status:** pre-alpha (v0.1 work in progress); not a diagnostic tool. No clinical claims, automated pain scores or reassurance of health. Seek veterinary care for concerning symptoms regardless of software output.
+**Status:** pre-alpha (v0.1 work in progress); not a diagnostic tool; **no scientific validation is claimed** (real inference and independent annotation results are pending). No clinical claims, automated pain scores or reassurance of health. Seek veterinary care for concerning symptoms regardless of software output.
 
 ## Goals
 - Offline analysis of ordinary smartphone video, initially in Google Colab.
@@ -36,19 +36,24 @@ python -m hamstersense check-upstream          # verify the installed API
 python -m hamstersense run --video clip.mp4 --out outputs/clip1 \
     --adapter dlc-superanimal-topviewmouse --camera-view top_down_fixed
 
-# Manual annotation + evaluation (see docs/PILOT_PROTOCOL.md)
-python -m hamstersense annotation-template --review-index outputs/clip1/review_frames/index.csv --session-id clip1 --split heldout --out ann.csv
+# Declare a model-independent evaluation sample BEFORE inference, then annotate (see docs/PILOT_PROTOCOL.md)
+python -m hamstersense sample-frames --video clip.mp4 --session-id clip1 --n 20 --seed 1 --out work/clip1/sample.json
+python -m hamstersense annotation-template --metadata outputs/clip1/metadata.json --kind independent --sample work/clip1/sample.json --split heldout --out ann.csv
 python -m hamstersense evaluate --predictions outputs/clip1/pose.csv --mapping dlc-topviewmouse --out reports/pilot   # -> NOT_EVALUATED without annotations
 ```
-Colab: `notebooks/01_pose_poc.ipynb` (private upload, setup, inference, download). **Real run: pending, not yet executed.**
-Optional real-inference smoke test on your own clip (never in CI): `HAMSTERSENSE_SMOKE_VIDEO=clip.mp4 pytest -m real_inference -rs`.
+Colab: `notebooks/01_pose_poc.ipynb` (idempotent setup at an explicit PR ref/commit, fail-fast steps, private upload, inference, detection counts, download). **Real run: pending, not yet executed.**
+Optional real-inference smoke test on your own clip (never in CI): `HAMSTERSENSE_SMOKE_VIDEO=clip.mp4 HAMSTERSENSE_SMOKE_CAMERA_VIEW=top_down_fixed pytest -m real_inference -rs -s` (counts detections; zero detections is a valid outcome).
 
 ### Outputs (schema_version 1.0)
 `pose.csv` (one row per frame and native landmark: x_px, y_px, confidence, status, valid; null when missing; raw coordinates of low-confidence points are retained with `valid=false`), `quality_frames.csv`, `quality_summary.json`, `metadata.json` (hash, timing source, versions, model, config, limitations), `annotated.mp4`, `review_frames/`.
 
 ### Limitations
-- Transfer of the mouse-trained SuperAnimal-TopViewMouse model to dwarf hamsters is **unvalidated**; the landmark mapping is unconfirmed. The evaluator reports NOT EVALUATED until real annotations exist. Thresholds are experimental.
+- Transfer of the mouse-trained SuperAnimal-TopViewMouse model to dwarf hamsters is **unvalidated**. Landmark definitions and the model-to-hamster mapping are **proposed and unconfirmed** (`docs/LANDMARKS.md`); the evaluator returns NOT_EVALUATED until real, independent annotations, a human-confirmed mapping and the sample minimums exist. Thresholds are experimental.
 - Implemented quality checks: blur and luminance (experimental thresholds). Camera movement, occlusion and out-of-frame are **unknown** (not implemented). View is user-declared, not inferred.
 - Confidence is a raw model score, not a probability. Missing/occluded means unknown, never inactivity. No calibration: pixel units only.
 - Timestamps come from the decoder; if unusable they fall back to frame index / nominal fps and are flagged. Rotated clips are refused by the DeepLabCut adapter.
-- Model weights are licensed for academic, non-commercial use only and are never committed or redistributed. The project license is not yet selected. See `docs/DEPENDENCIES.md`.
+- The DeepLabCut API was inspected (signature, 3.0.3 source), not runtime-tested; the real model has not been run.
+
+### Licensing (code and weights are separate)
+- HamsterSense **source code** is licensed under **Apache-2.0** (`LICENSE`). This covers this repository's code only.
+- Third-party **model weights are not part of this project and are not covered by that license.** The SuperAnimal-TopViewMouse weights are under a "Modified MIT" license per the [model card](https://huggingface.co/mwmathis/DeepLabCutModelZoo-SuperAnimal-TopViewMouse): academic, non-commercial use only, no deliberate harm to animals. The card does not say whether private or hobby use qualifies; do not assume it, and ask the licensors if unsure. Weights are downloaded by you at run time and are never redistributed here. DeepLabCut is LGPL-3.0-or-later (optional extra). Details: `docs/DEPENDENCIES.md`. Not legal advice.

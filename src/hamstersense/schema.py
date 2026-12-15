@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 SCHEMA_VERSION = "1.0"
+# Annotation CSV and declared-sample JSON schemas (unreleased; changed since the first push of PR #3).
+ANNOTATION_SCHEMA_VERSION = "1.0"
+SAMPLE_SCHEMA_VERSION = "1.0"
 
 POSE_COLUMNS = [
     "schema_version",
@@ -40,6 +43,12 @@ STATUS_MISSING = "missing"  # model returned no coordinate for this landmark
 STATUS_NO_DETECTION = "no_detection"  # model returned nothing for the frame
 STATUS_UNSUPPORTED_VIEW = "unsupported_view"  # raw retained, valid=false
 STATUS_NOT_PROCESSED = "not_processed"  # frame absent from model output
+# Non-finite values, confidence outside [0, 1] or coordinates outside the frame: nulled, not retained.
+STATUS_INVALID = "invalid_prediction"
+ALL_STATUSES = (
+    STATUS_OK, STATUS_LOW_CONFIDENCE, STATUS_MISSING, STATUS_NO_DETECTION,
+    STATUS_UNSUPPORTED_VIEW, STATUS_NOT_PROCESSED, STATUS_INVALID,
+)  # fmt: skip
 
 # Quality flag values.
 Q_OK = "ok"

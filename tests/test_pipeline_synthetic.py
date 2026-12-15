@@ -72,9 +72,9 @@ def test_missing_low_conf_and_no_detection_preserved(run_out):
     assert occ["status"] == "missing" and occ["x_px"] is None and occ["confidence"] is None and not occ["valid"]
     nod = at[(52, "snout")]
     assert nod["status"] == "no_detection" and nod["x_px"] is None and not nod["valid"]
-    low = at[(65, "right_ear")]
+    low = at[(65, "right_ear_base")]
     assert low["status"] == "low_confidence" and low["x_px"] is not None and not low["valid"]  # raw retained
-    assert at[(65, "left_ear")]["valid"]
+    assert at[(65, "left_ear_base")]["valid"]
     assert at[(0, "snout")]["valid"] and at[(0, "snout")]["status"] == "ok"
 
 

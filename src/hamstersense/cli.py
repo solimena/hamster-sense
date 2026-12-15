@@ -38,8 +38,10 @@ def _cmd_run(a) -> int:
     except AdapterUnavailable as e:
         print(f"error: pose adapter unavailable: {e}", file=sys.stderr)
         return EXIT_ADAPTER
+    summary = json.loads((Path(a.out) / "quality_summary.json").read_text())["detection_summary"]
     print(json.dumps({"session_id": meta["session_id"], "out": str(a.out), "model": meta["model"]["model_id"],
-                      "is_scientific_inference": meta["model"]["is_scientific_inference"]}))  # fmt: skip
+                      "is_scientific_inference": meta["model"]["is_scientific_inference"],
+                      "detection_summary": summary}, indent=2))  # fmt: skip
     return EXIT_OK
 
 
@@ -54,11 +56,45 @@ def _cmd_synthetic(a) -> int:
     return EXIT_OK
 
 
-def _cmd_template(a) -> int:
-    from hamstersense.validation.annotations import read_review_index, write_template
+def _cmd_sample(a) -> int:
+    from hamstersense.io.video import VideoReader
+    from hamstersense.report.exports import write_json
+    from hamstersense.validation.sampling import declare_sample
 
-    n = write_template(a.out, a.session_id, read_review_index(a.review_index), a.split)
-    print(f"wrote {n} empty annotation rows to {a.out}")
+    try:
+        d = declare_sample(VideoReader(a.video), a.session_id, a.n, a.seed)
+    except (VideoError, ValueError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return EXIT_INPUT
+    write_json(Path(a.out), d)
+    print(f"declared {len(d['frame_indices'])} model-independent frames for {d['session_id']} -> {a.out} "
+          "(do this BEFORE running inference and keep the file)")
+    return EXIT_OK
+
+
+def _cmd_template(a) -> int:
+    from hamstersense.validation.annotations import AnnotationError, read_review_index, write_template
+    from hamstersense.validation.sampling import read_sample
+
+    try:
+        meta = json.loads(Path(a.metadata).read_text())
+        sid, sha = meta["session_id"], meta["source"]["sha256"]
+        if a.kind == "independent":
+            if not a.sample:
+                raise AnnotationError("--sample is required for kind=independent")
+            smp = read_sample(a.sample)
+            if smp["source_sha256"] != sha or smp["session_id"] != sid:
+                raise AnnotationError("declared sample does not belong to the clip in --metadata")
+            frames = smp["frame_indices"]
+        else:
+            if not a.review_index:
+                raise AnnotationError("--review-index is required for kind=model_informed")
+            frames = read_review_index(a.review_index)
+        n = write_template(a.out, sid, sha, frames, a.split, a.kind)
+    except (AnnotationError, ValueError, KeyError, OSError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return EXIT_INPUT
+    print(f"wrote {n} empty {a.kind} annotation rows to {a.out}")
     return EXIT_OK
 
 
@@ -67,7 +103,8 @@ def _cmd_evaluate(a) -> int:
     from hamstersense.report.exports import write_json
 
     try:
-        rep = evaluate(a.annotations, a.predictions, a.mapping, a.accept_threshold, a.within_norm, a.data_origin)
+        rep = evaluate(a.annotations, a.predictions, a.mapping, a.accept_threshold, a.within_norm, a.data_origin,
+                       a.samples)
     except (ValueError, OSError) as e:
         print(f"error: {e}", file=sys.stderr)
         return EXIT_INPUT
@@ -111,20 +148,31 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--seed", type=int, default=0)
     s.set_defaults(fn=_cmd_synthetic)
 
-    t = sub.add_parser("annotation-template", help="empty annotation CSV for the selected review frames")
-    t.add_argument("--review-index", required=True, help="review_frames/index.csv from a run")
-    t.add_argument("--session-id", required=True)
+    m = sub.add_parser("sample-frames", help="declare a model-independent evaluation sample (run BEFORE inference)")
+    m.add_argument("--video", required=True)
+    m.add_argument("--session-id", help="must match the session id used for the run (default: session-<hash12>)")
+    m.add_argument("--n", type=int, default=20)
+    m.add_argument("--seed", type=int, required=True)
+    m.add_argument("--out", required=True)
+    m.set_defaults(fn=_cmd_sample)
+
+    t = sub.add_parser("annotation-template", help="empty annotation CSV bound to a clip by its source hash")
+    t.add_argument("--metadata", required=True, help="metadata.json of the run (session id and source hash)")
+    t.add_argument("--kind", choices=["independent", "model_informed"], default="independent")
+    t.add_argument("--sample", help="declared sample JSON (kind=independent)")
+    t.add_argument("--review-index", help="review_frames/index.csv (kind=model_informed difficult-frame review)")
     t.add_argument("--split", choices=["tuning", "heldout", ""], default="")
     t.add_argument("--out", required=True)
     t.set_defaults(fn=_cmd_template)
 
-    e = sub.add_parser("evaluate", help="compare pose.csv with manual annotations")
+    e = sub.add_parser("evaluate", help="compare pose.csv with manual annotations (metadata.json must sit beside each pose.csv)")
     e.add_argument("--predictions", nargs="+", required=True)
     e.add_argument("--annotations", help="omit to get a NOT_EVALUATED report")
-    e.add_argument("--mapping", choices=["synthetic", "dlc-topviewmouse"], required=True)
+    e.add_argument("--samples", nargs="*", default=[], help="declared sample JSONs for the independent frames")
+    e.add_argument("--mapping", required=True, help="built-in name (synthetic, dlc-topviewmouse) or a mapping JSON file")
     e.add_argument("--accept-threshold", type=float, help="confidence threshold chosen on tuning clips only")
     e.add_argument("--within-norm", type=float, default=0.10)
-    e.add_argument("--data-origin", default="unspecified")
+    e.add_argument("--data-origin", choices=["real", "synthetic", "unspecified"], default="unspecified")
     e.add_argument("--out", required=True)
     e.set_defaults(fn=_cmd_evaluate)
 

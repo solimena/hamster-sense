@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import json
+import math
 from pathlib import Path
 
 from hamstersense.pose.protocol import FramePrediction, ModelInfo
@@ -11,6 +12,8 @@ from hamstersense.schema import (
     POSE_COLUMNS,
     QUALITY_COLUMNS,
     SCHEMA_VERSION,
+    ALL_STATUSES,
+    STATUS_INVALID,
     STATUS_LOW_CONFIDENCE,
     STATUS_MISSING,
     STATUS_NO_DETECTION,
@@ -28,8 +31,13 @@ def build_pose_rows(
     model: ModelInfo,
     camera_view: str,
     confidence_threshold: float,
+    frame_size: tuple[int, int] | None = None,
 ) -> list[dict]:
-    """One row per (frame, native landmark). Invalid/missing coordinates are null (None)."""
+    """One row per (frame, native landmark). Invalid/missing coordinates are null (None).
+
+    Values the schema cannot represent (non-finite, confidence outside [0, 1], coordinates outside
+    ``frame_size`` = (width, height)) are NOT retained: status ``invalid_prediction``, nulls, valid=false.
+    """
     by_frame = {p.frame_index: p for p in predictions}
     view_ok = camera_view in SUPPORTED_VIEWS
     rows: list[dict] = []
@@ -55,6 +63,8 @@ def build_pose_rows(
                     row["status"] = STATUS_NO_DETECTION
                 elif kp is None or kp.x is None or kp.y is None or kp.confidence is None:
                     row["status"] = STATUS_MISSING
+                elif not _plausible(kp, frame_size):
+                    row["status"] = STATUS_INVALID
                 else:
                     row["x_px"], row["y_px"], row["confidence"] = kp.x, kp.y, kp.confidence
                     if not view_ok:
@@ -66,6 +76,17 @@ def build_pose_rows(
                         row["valid"] = True
             rows.append(row)
     return rows
+
+
+def _plausible(kp, frame_size) -> bool:
+    vals = (kp.x, kp.y, kp.confidence)
+    if not all(isinstance(v, (int, float)) and math.isfinite(v) for v in vals):
+        return False
+    if not 0.0 <= kp.confidence <= 1.0:
+        return False
+    if frame_size is not None and not (0.0 <= kp.x < frame_size[0] and 0.0 <= kp.y < frame_size[1]):
+        return False
+    return True
 
 
 def _fmt(col: str, v):
@@ -104,25 +125,86 @@ def write_json(path: Path, obj: dict) -> None:
         f.write("\n")
 
 
-def read_pose_csv(path: str | Path) -> list[dict]:
-    """Parse a pose CSV back into typed rows (empty -> None)."""
-    out = []
+def _finite_or_none(raw: str, what: str, ln: int) -> float | None:
+    if raw == "":
+        return None
+    try:
+        v = float(raw)
+    except ValueError as e:
+        raise ValueError(f"pose CSV line {ln}: {what} is not a number: {raw!r}") from e
+    if not math.isfinite(v):
+        raise ValueError(f"pose CSV line {ln}: {what} is not finite: {raw!r}")
+    return v
+
+
+def read_pose_csv(path: str | Path, frame_size: tuple[int, int] | None = None) -> list[dict]:
+    """Strictly parse a pose CSV (empty -> None).
+
+    Rejects malformed schema, unknown statuses, non-finite or out-of-range values, inconsistent
+    valid/status, and duplicate (session, frame, landmark) keys.
+    """
+    out, seen = [], set()
     with open(path, newline="") as f:
         rd = csv.DictReader(f)
         if rd.fieldnames != POSE_COLUMNS:
             raise ValueError(f"unexpected pose CSV columns: {rd.fieldnames}")
-        for r in rd:
+        for ln, r in enumerate(rd, start=2):
             if r["schema_version"].split(".")[0] != SCHEMA_VERSION.split(".")[0]:
-                raise ValueError(f"unsupported schema_version {r['schema_version']}")
-            out.append(
-                {
-                    **r,
-                    "frame_index": int(r["frame_index"]),
-                    "timestamp_s": float(r["timestamp_s"]),
-                    "x_px": float(r["x_px"]) if r["x_px"] != "" else None,
-                    "y_px": float(r["y_px"]) if r["y_px"] != "" else None,
-                    "confidence": float(r["confidence"]) if r["confidence"] != "" else None,
-                    "valid": r["valid"] == "true",
-                }
-            )
+                raise ValueError(f"pose CSV line {ln}: unsupported schema_version {r['schema_version']}")
+            if r["status"] not in ALL_STATUSES:
+                raise ValueError(f"pose CSV line {ln}: unknown status {r['status']!r}")
+            if r["valid"] not in ("true", "false"):
+                raise ValueError(f"pose CSV line {ln}: valid must be true/false")
+            try:
+                frame, ts = int(r["frame_index"]), float(r["timestamp_s"])
+            except ValueError as e:
+                raise ValueError(f"pose CSV line {ln}: {e}") from e
+            if frame < 0 or not math.isfinite(ts):
+                raise ValueError(f"pose CSV line {ln}: invalid frame_index/timestamp")
+            x, y = _finite_or_none(r["x_px"], "x_px", ln), _finite_or_none(r["y_px"], "y_px", ln)
+            c = _finite_or_none(r["confidence"], "confidence", ln)
+            if (x is None) != (y is None):
+                raise ValueError(f"pose CSV line {ln}: x_px/y_px must both be set or both empty")
+            if c is not None and not 0.0 <= c <= 1.0:
+                raise ValueError(f"pose CSV line {ln}: confidence {c} outside [0, 1]")
+            if frame_size is not None and x is not None and not (0 <= x < frame_size[0] and 0 <= y < frame_size[1]):
+                raise ValueError(f"pose CSV line {ln}: coordinates ({x}, {y}) outside the frame {frame_size}")
+            valid = r["valid"] == "true"
+            if valid and (r["status"] != "ok" or x is None or c is None):
+                raise ValueError(f"pose CSV line {ln}: valid=true requires status ok and values")
+            key = (r["session_id"], frame, r["landmark"])
+            if key in seen:
+                raise ValueError(f"pose CSV line {ln}: duplicate key {key}")
+            seen.add(key)
+            out.append({**r, "frame_index": frame, "timestamp_s": ts, "x_px": x, "y_px": y,
+                        "confidence": c, "valid": valid})  # fmt: skip
     return out
+
+
+def detection_summary(rows: list[dict], n_frames: int) -> dict:
+    """Counts of what the model actually returned. Describes output only, never accuracy or success."""
+    per: dict[int, set[str]] = {}
+    for r in rows:
+        per.setdefault(r["frame_index"], set()).add(r["status"])
+    raw_statuses = {"ok", "low_confidence", "unsupported_view"}
+    any_raw = sum(1 for s in per.values() if s & raw_statuses)
+    any_ok = sum(1 for s in per.values() if "ok" in s)
+    no_det = sum(1 for s in per.values() if s == {"no_detection"})
+    not_proc = sum(1 for s in per.values() if s == {"not_processed"})
+    if any_raw == 0:
+        outcome = "zero_detections"
+    elif any_ok == 0:
+        outcome = "detections_present_none_accepted"
+    else:
+        outcome = "accepted_keypoints_present"
+    return {
+        "frames_total": n_frames,
+        "frames_with_any_raw_keypoint": any_raw,
+        "frames_with_accepted_keypoint": any_ok,
+        "frames_no_detection": no_det,
+        "frames_not_processed": not_proc,
+        "accepted_keypoints_total": sum(1 for r in rows if r["valid"]),
+        "outcome": outcome,
+        "note": "describes model output only; a non-empty CSV or accepted keypoints are not evidence of "
+                "correct detection or accuracy, and zero detections is a valid outcome to record",
+    }  # fmt: skip
