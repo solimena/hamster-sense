@@ -93,7 +93,8 @@ def test_run_dlc_without_dependency_exit_code(synth_clip, tmp_path, monkeypatch,
 
     monkeypatch.setattr(dlc.importlib, "import_module", boom)
     rc = cli.main(["run", "--video", str(synth_clip), "--out", str(tmp_path / "o"),
-                   "--adapter", "dlc-superanimal-topviewmouse", "--camera-view", "top_down_fixed"])  # fmt: skip
+                   "--adapter", "dlc-superanimal-topviewmouse", "--camera-view", "top_down_fixed",
+                   "--weights-authorization", "academic-noncommercial"])  # fmt: skip
     assert rc == 3 and "hamstersense[dlc]" in capsys.readouterr().err
     assert not (tmp_path / "o").exists()
 
@@ -123,3 +124,10 @@ def test_check_upstream_not_installed(monkeypatch):
 def test_python_dash_m_entry():
     r = subprocess.run([sys.executable, "-m", "hamstersense", "--help"], capture_output=True, text=True)
     assert r.returncode == 0 and "not a diagnostic tool" in r.stdout
+
+
+def test_run_dlc_refused_without_authorization(synth_clip, tmp_path, capsys):
+    rc = cli.main(["run", "--video", str(synth_clip), "--out", str(tmp_path / "o"),
+                   "--adapter", "dlc-superanimal-topviewmouse", "--camera-view", "top_down_fixed"])  # fmt: skip
+    assert rc == 3 and "weights-license authorization" in capsys.readouterr().err
+    assert not (tmp_path / "o").exists()

@@ -61,3 +61,31 @@ def test_package_has_no_clinical_claim_strings():
                 for line in low.splitlines():
                     if b in line:
                         assert any(n in line for n in ("not ", "no ", "never", "without", "nor ", "neither")), (f, line)
+
+
+def test_gitignore_covers_generated_user_artifacts():
+    ig = (ROOT / ".gitignore").read_text().splitlines()
+    for pat in ("/work/", "/reports/", "/uploads/", "*.zip", "hamstersense_report_*.html", "annotation_tool*.html", "independent_frames/", "*.mp4", "*.mov"):
+        assert pat in ig, pat
+
+
+def test_docs_are_synchronized_with_the_implemented_protocol():
+    val = (ROOT / "docs" / "VALIDATION.md").read_text()
+    assert "20 per clip, spanning motion" not in val and "predeclared, model-independent sample" in val and "model_informed" in val
+    colab = (ROOT / "docs" / "COLAB.md").read_text()
+    for needle in ("hosted by Google", "not verified", "Pinning a release after merge", "EXPECTED_COMMIT", "has not been run in Colab",
+                   "visualization threshold", "NOT_EVALUATED", "never confirms a mapping"):
+        assert needle in colab, needle
+    testing = (ROOT / "docs" / "TESTING.md").read_text()
+    assert "NOT RUN" in testing and "Notebook dry execution" in testing and "Synthetic integration tests" in testing
+    readme = (ROOT / "README.md").read_text()
+    assert "colab.research.google.com/github/solimena/hamster-sense" in readme and "Google's hosted Colab runtime" in readme
+    assert "have not been run yet" in readme
+
+
+def test_notebook_extra_and_ci_pins_cover_dashboard_dependencies():
+    py = (ROOT / "pyproject.toml").read_text()
+    assert "notebook = [" in py and "plotly" in py and "ipywidgets" in py and "annotate/*.html" in py
+    ci = (ROOT / "requirements-ci.txt").read_text()
+    for pkg in ("plotly==", "ipywidgets==", "ipython=="):
+        assert pkg in ci

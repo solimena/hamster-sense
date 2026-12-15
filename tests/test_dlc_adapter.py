@@ -17,6 +17,9 @@ from hamstersense.pose.protocol import AdapterUnavailable, PoseEstimator
 from hamstersense.report.exports import read_pose_csv
 
 
+AUTH = "academic-noncommercial"  # test attestation only
+
+
 def _stub_fn(videos, superanimal_name, model_name, detector_name=None, scale_list=None, video_extensions=None,
              dest_folder=None, cropping=None, video_adapt=False, plot_trajectories=False, batch_size=1,
              detector_batch_size=1, pcutoff=0.1, max_individuals=10, device="auto", create_labeled_video=True):
@@ -43,7 +46,7 @@ def _structure_df(n_frames=4, bodyparts=("nose", "left_ear", "right_ear"), ind="
 
 
 def test_adapter_is_a_pose_estimator():
-    assert isinstance(dlc.DLCSuperAnimalTopViewMouse(), PoseEstimator)
+    assert isinstance(dlc.DLCSuperAnimalTopViewMouse(weights_authorization=AUTH), PoseEstimator)
 
 
 def test_native_landmarks_match_verified_list():
@@ -106,7 +109,7 @@ def test_predict_calls_verified_api_and_parses(synth_clip, tmp_path, monkeypatch
         return {videos[0]: _structure_df(n_frames=v.info.frame_count_decoded, bodyparts=dlc.NATIVE_LANDMARKS)}
 
     monkeypatch.setitem(sys.modules, "deeplabcut", _fake_module(fn=fn))
-    ad = dlc.DLCSuperAnimalTopViewMouse()
+    ad = dlc.DLCSuperAnimalTopViewMouse(weights_authorization=AUTH)
     preds = ad.predict(v)
     assert calls == dict(videos=[str(synth_clip)], sa="superanimal_topviewmouse", model="hrnet_w32",
                          det="fasterrcnn_resnet50_fpn_v2", maxind=1, adapt=False, lv=False)  # fmt: skip
@@ -122,7 +125,7 @@ def test_predict_no_detections_runtimeerror_becomes_no_detection(synth_clip, tmp
 
     monkeypatch.setitem(sys.modules, "deeplabcut", _fake_module(fn=fn))
     monkeypatch.setattr(dlc, "REQUIRED_PARAMS", ())
-    run_pipeline(synth_clip, tmp_path, dlc.DLCSuperAnimalTopViewMouse(), camera_view="top_down_fixed", session_id="d")
+    run_pipeline(synth_clip, tmp_path, dlc.DLCSuperAnimalTopViewMouse(weights_authorization=AUTH), camera_view="top_down_fixed", session_id="d")
     rows = read_pose_csv(tmp_path / "pose.csv")
     assert {r["status"] for r in rows} == {"no_detection"} and not any(r["valid"] for r in rows)
     assert len(rows) == 90 * 27
@@ -137,7 +140,7 @@ def test_other_runtime_errors_propagate(synth_clip, monkeypatch):
     monkeypatch.setitem(sys.modules, "deeplabcut", _fake_module(fn=fn))
     monkeypatch.setattr(dlc, "REQUIRED_PARAMS", ())
     with pytest.raises(RuntimeError, match="CUDA"):
-        dlc.DLCSuperAnimalTopViewMouse().predict(VideoReader(synth_clip))
+        dlc.DLCSuperAnimalTopViewMouse(weights_authorization=AUTH).predict(VideoReader(synth_clip))
 
 
 def test_rotated_video_is_refused(synth_clip, monkeypatch):
@@ -147,4 +150,28 @@ def test_rotated_video_is_refused(synth_clip, monkeypatch):
     v.info.orientation_meta_deg = 90
     monkeypatch.setitem(sys.modules, "deeplabcut", _fake_module())
     with pytest.raises(AdapterUnavailable, match="rotation metadata"):
-        dlc.DLCSuperAnimalTopViewMouse().predict(v)
+        dlc.DLCSuperAnimalTopViewMouse(weights_authorization=AUTH).predict(v)
+
+
+def test_real_inference_refused_without_weights_authorization(synth_clip, monkeypatch):
+    from hamstersense.io.video import VideoReader
+
+    monkeypatch.setitem(sys.modules, "deeplabcut", _fake_module())
+    for bad in (None, "", "hobby", "yes"):
+        with pytest.raises(AdapterUnavailable, match="weights-license authorization") as e:
+            dlc.DLCSuperAnimalTopViewMouse(weights_authorization=bad).predict(VideoReader(synth_clip))
+        assert "private/hobby use is not assumed" in str(e.value) or "private or hobby" in str(e.value).lower() or "hobby" in str(e.value)
+    assert set(dlc.AUTHORIZATION_BASES) == {"academic-noncommercial", "licensor-written-permission"}
+
+
+def test_authorization_is_recorded_as_unverified_user_attestation(synth_clip, monkeypatch):
+    from hamstersense.io.video import VideoReader
+
+    v = VideoReader(synth_clip)
+    monkeypatch.setitem(sys.modules, "deeplabcut", _fake_module(
+        fn=lambda *a, **k: {str(synth_clip): _structure_df(n_frames=v.info.frame_count_decoded)}))
+    monkeypatch.setattr(dlc, "REQUIRED_PARAMS", ())
+    ad = dlc.DLCSuperAnimalTopViewMouse(weights_authorization="licensor-written-permission")
+    ad.predict(v)
+    wa = ad.info().details["weights_authorization"]
+    assert wa["declared_by_user"] == "licensor-written-permission" and wa["verified"] is False

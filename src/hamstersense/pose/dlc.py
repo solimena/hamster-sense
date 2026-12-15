@@ -53,6 +53,7 @@ NATIVE_LANDMARKS = (
     "left_hip", "right_shoulder", "right_midside", "right_hip", "tail_end", "head_midpoint",
 )  # fmt: skip
 
+AUTHORIZATION_BASES = ("academic-noncommercial", "licensor-written-permission")
 MODEL_CARD_URL = "https://huggingface.co/mwmathis/DeepLabCutModelZoo-SuperAnimal-TopViewMouse"
 LICENSE_NOTE = (
     "Model weights are NOT covered by the HamsterSense Apache-2.0 code license. SuperAnimal-TopViewMouse weights: "
@@ -140,7 +141,12 @@ def parse_superanimal_dataframe(df: Any, n_frames: int) -> list[FramePrediction]
 
 
 class DLCSuperAnimalTopViewMouse:
-    def __init__(self, device: str = "auto", allow_untested_version: bool = False, work_dir: str | Path | None = None):
+    def __init__(self, device: str = "auto", allow_untested_version: bool = False, work_dir: str | Path | None = None,
+                 weights_authorization: str | None = None):  # fmt: skip
+        """``weights_authorization`` is the USER's attestation of why they may use the restricted weights
+        (one of AUTHORIZATION_BASES). It is recorded, not verified; without it real inference is refused.
+        Private or hobby use is not assumed to be authorized by the model license."""
+        self.weights_authorization = weights_authorization
         self.device = device
         self.allow_untested_version = allow_untested_version
         self.work_dir = Path(work_dir) if work_dir else None
@@ -159,12 +165,21 @@ class DLCSuperAnimalTopViewMouse:
                 "video_adapt": False,
                 "max_individuals": 1,
                 "device": self.device,
+                "weights_authorization": {"declared_by_user": self.weights_authorization, "verified": False,
+                                          "model_card": MODEL_CARD_URL},  # fmt: skip
                 "upstream_api": self._api,
                 "note": "mouse-trained model; transfer to hamsters unvalidated",
             },
         )
 
     def predict(self, video: VideoReader):
+        if self.weights_authorization not in AUTHORIZATION_BASES:
+            raise AdapterUnavailable(
+                "real inference needs an explicit weights-license authorization "
+                f"(one of {', '.join(AUTHORIZATION_BASES)}). The SuperAnimal-TopViewMouse weights are licensed for academic, "
+                "non-commercial use only and private/hobby use is not assumed to qualify; obtain permission from the "
+                f"licensors if unsure ({MODEL_CARD_URL})."
+            )
         self._api = check_upstream_api(allow_untested_version=self.allow_untested_version)
         if video.info.orientation_meta_deg not in (None, 0):
             # We cannot verify that DeepLabCut's decoder applies the same rotation as ours.

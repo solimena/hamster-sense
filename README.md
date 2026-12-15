@@ -14,6 +14,12 @@ Raw recordings, private annotations and model outputs must remain outside the pu
 
 See `docs/` (specification, architecture, validation, roadmap, dependencies, pilot protocol).
 
+## Quickstart: Google Colab (primary interface)
+[Open the notebook in Colab](https://colab.research.google.com/github/solimena/hamster-sense/blob/feat/hs-001-pose-poc/notebooks/01_pose_poc.ipynb) (development branch), fill in the form, choose a GPU runtime and **Runtime > Run all**. No code or shell commands.
+Upload one video, declare the camera view, acknowledge that it is processed in **Google's hosted Colab runtime**, and state the basis on which you may use the (separately licensed) model weights.
+You get an in-notebook dashboard (original and annotated playback, detection outcome including zero detections, per-landmark coverage, confidence over time with a display-only threshold slider, quality statistics with unknown checks shown, review frames, scientific status and limitations), an offline tool to annotate independent frames, and an optional self-contained HTML report and ZIP.
+"Demo mode" runs the whole workflow on a synthetic clip with no upload and no model. **The Colab workflow, GPU path and real model have not been run yet** (see `docs/COLAB.md`, `docs/TESTING.md`).
+
 ## HS-001 (v0.1): pose-estimation proof of concept
 Scope: read a clip, flag basic quality, run a pose adapter, export versioned CSV/JSON, an annotated video and review frames, and evaluate against manual annotations. Nothing is derived from the poses (no speed, activity, posture, gait, behaviour or health values).
 
@@ -41,7 +47,8 @@ python -m hamstersense sample-frames --video clip.mp4 --session-id clip1 --n 20 
 python -m hamstersense annotation-template --metadata outputs/clip1/metadata.json --kind independent --sample work/clip1/sample.json --split heldout --out ann.csv
 python -m hamstersense evaluate --predictions outputs/clip1/pose.csv --mapping dlc-topviewmouse --out reports/pilot   # -> NOT_EVALUATED without annotations
 ```
-Colab: `notebooks/01_pose_poc.ipynb` (idempotent setup at an explicit PR ref/commit, fail-fast steps, private upload, inference, detection counts, download). **Real run: pending, not yet executed.**
+Colab: `notebooks/01_pose_poc.ipynb` (form-driven; idempotent setup at an explicit ref/commit, fail-fast steps, upload, inference, dashboard, annotation tool, report/ZIP; see `docs/COLAB.md`). **Real run: pending, not yet executed.** Real inference through the CLI also needs `--weights-authorization academic-noncommercial|licensor-written-permission` (your recorded, unverified statement).
+Dashboard/report extras: `pip install -e ".[notebook]"`.
 Optional real-inference smoke test on your own clip (never in CI): `HAMSTERSENSE_SMOKE_VIDEO=clip.mp4 HAMSTERSENSE_SMOKE_CAMERA_VIEW=top_down_fixed pytest -m real_inference -rs -s` (counts detections; zero detections is a valid outcome).
 
 ### Outputs (schema_version 1.0)

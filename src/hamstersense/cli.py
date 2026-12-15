@@ -9,28 +9,31 @@ from pathlib import Path
 
 from hamstersense.io.video import VideoError
 from hamstersense.pipeline import DEFAULT_CONFIDENCE_THRESHOLD, run_pipeline
+from hamstersense.pose.dlc import AUTHORIZATION_BASES
 from hamstersense.pose.protocol import AdapterUnavailable
 from hamstersense.schema import DECLARABLE_VIEWS
 
 EXIT_OK, EXIT_INPUT, EXIT_ADAPTER = 0, 2, 3
 
 
-def _adapter(name: str, device: str, allow_untested: bool):
+def _adapter(name: str, device: str, allow_untested: bool, authorization: str | None = None):
     if name == "synthetic":
         from hamstersense.pose.synthetic import SyntheticAdapter
 
         return SyntheticAdapter()
     from hamstersense.pose.dlc import DLCSuperAnimalTopViewMouse
 
-    return DLCSuperAnimalTopViewMouse(device=device, allow_untested_version=allow_untested)
+    return DLCSuperAnimalTopViewMouse(device=device, allow_untested_version=allow_untested,
+                                      weights_authorization=authorization)
 
 
 def _cmd_run(a) -> int:
     try:
         meta = run_pipeline(
-            a.video, a.out, _adapter(a.adapter, a.device, a.allow_untested_dlc_version),
+            a.video, a.out, _adapter(a.adapter, a.device, a.allow_untested_dlc_version, a.weights_authorization),
             camera_view=a.camera_view, session_id=a.session_id, confidence_threshold=a.confidence_threshold,
-            review_frames_n=a.review_frames,
+            review_frames_n=a.review_frames, independent_sample=a.independent_sample,
+            reveal_independent_overlays=a.reveal_independent_overlays,
         )  # fmt: skip
     except VideoError as e:
         print(f"error: invalid input video: {e}", file=sys.stderr)
@@ -38,6 +41,9 @@ def _cmd_run(a) -> int:
     except AdapterUnavailable as e:
         print(f"error: pose adapter unavailable: {e}", file=sys.stderr)
         return EXIT_ADAPTER
+    except ValueError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return EXIT_INPUT
     summary = json.loads((Path(a.out) / "quality_summary.json").read_text())["detection_summary"]
     print(json.dumps({"session_id": meta["session_id"], "out": str(a.out), "model": meta["model"]["model_id"],
                       "is_scientific_inference": meta["model"]["is_scientific_inference"],
@@ -141,6 +147,11 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--review-frames", type=int, default=20)
     r.add_argument("--device", default="auto")
     r.add_argument("--allow-untested-dlc-version", action="store_true")
+    r.add_argument("--weights-authorization", choices=list(AUTHORIZATION_BASES),
+                   help="REQUIRED for the DeepLabCut adapter: your attestation of why you may use the restricted weights")
+    r.add_argument("--independent-sample", help="declared sample JSON: excluded from review frames, hidden in annotated.mp4")
+    r.add_argument("--reveal-independent-overlays", action="store_true",
+                   help="draw keypoints on independent sample frames too (only after annotating them)")
     r.set_defaults(fn=_cmd_run)
 
     s = sub.add_parser("synthetic-demo", help="generate a synthetic clip and run the pipeline on it")

@@ -11,11 +11,12 @@ import numpy as np
 from hamstersense.io.video import VideoReader
 
 
-def select_review_frames(rows: list[dict], n_frames: int, n: int = 20) -> dict[int, str]:
+def select_review_frames(rows: list[dict], n_frames: int, n: int = 20, exclude: frozenset | set = frozenset()) -> dict[int, str]:
     """Deterministically pick frames for manual review, spanning difficult, motion, rest, spread.
 
     Selection uses raw prediction geometry only. 'low_displacement' is a pixel statistic and
-    is NOT evidence of rest or inactivity.
+    is NOT evidence of rest or inactivity. Frames in ``exclude`` (the predeclared independent
+    evaluation sample) are never selected, keeping the two review kinds strictly separate.
     """
     cov = [0.0] * n_frames
     tot = [0] * n_frames
@@ -38,7 +39,7 @@ def select_review_frames(rows: list[dict], n_frames: int, n: int = 20) -> dict[i
 
     def add(idx: list[int], reason: str):
         for i in idx:
-            if len(chosen) < n and i not in chosen:
+            if len(chosen) < n and i not in chosen and i not in exclude:
                 chosen[i] = reason
 
     add(sorted(range(n_frames), key=lambda i: (cov[i], i))[:quarter], "difficult_low_valid_coverage")
@@ -46,6 +47,7 @@ def select_review_frames(rows: list[dict], n_frames: int, n: int = 20) -> dict[i
     add(sorted(disp, key=lambda i: (disp[i], i))[:quarter], "low_pixel_displacement_not_proof_of_rest")
     spread = np.linspace(0, n_frames - 1, num=min(n, n_frames), dtype=int).tolist()
     add(spread, "evenly_spaced")
+    add([i for i in range(n_frames)], "evenly_spaced_fill")  # only used if exclusions left gaps
     return dict(sorted(chosen.items()))
 
 
@@ -70,7 +72,13 @@ def write_annotated_outputs(
     review_dir: Path,
     review: dict[int, str],
     session_id: str,
+    blind_frames: frozenset | set = frozenset(),
 ) -> None:
+    """Write the annotated video and review PNGs.
+
+    Frames in ``blind_frames`` (independent evaluation sample) are written WITHOUT keypoints so that
+    model predictions are not shown for frames that will be annotated as independent reference.
+    """
     by_frame: dict[int, list[dict]] = {}
     for r in rows:
         by_frame.setdefault(r["frame_index"], []).append(r)
@@ -83,6 +91,9 @@ def write_annotated_outputs(
     review_dir.mkdir(parents=True, exist_ok=True)
     try:
         for fr in video.frames():
+            if fr.index in blind_frames:
+                vw.write(draw_overlay(fr.image, [], f"{session_id} f={fr.index} independent sample frame: predictions hidden"))
+                continue
             fr_rows = by_frame.get(fr.index, [])
             n_valid = sum(1 for r in fr_rows if r["valid"])
             status = fr_rows[0]["status"] if fr_rows and n_valid == 0 else "-"

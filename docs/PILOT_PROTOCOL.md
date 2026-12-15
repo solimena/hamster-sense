@@ -25,11 +25,12 @@ independent annotation results exist and have been reviewed by people.
   Gate values use unrounded statistics.
 
 ## Steps
+The notebook (`docs/COLAB.md`) performs steps 2-3 and the raw-frame export for you and provides an offline annotation tool for step 4; the commands below are the equivalent CLI route.
 1. **Record** voluntary fixed overhead clips (see VALIDATION.md); keep a private note of setup, lighting, time, visibility. Upload nothing outside your own runtime; never commit footage.
 2. **Declare the independent sample first:** `python -m hamstersense sample-frames --video clip.mp4 --session-id clip1 --n 20 --seed <seed> --out work/clip1/sample.json`
 3. **Run inference** with the same session id and a declared camera view:
    `python -m hamstersense run --video clip.mp4 --out work/clip1/run --session-id clip1 --adapter dlc-superanimal-topviewmouse --camera-view top_down_fixed`
-   (or `notebooks/01_pose_poc.ipynb`). Outputs: `pose.csv`, `quality_frames.csv`, `quality_summary.json` (includes the detection counts), `metadata.json`, `annotated.mp4`, `review_frames/`.
+   (or `notebooks/01_pose_poc.ipynb`). Pass `--independent-sample work/clip1/sample.json` so the sample frames are excluded from the model-informed review frames and the predicted keypoints are hidden on them in `annotated.mp4`; export their raw PNGs with the notebook (or `hamstersense.annotate.frames.export_independent_frames`). Outputs: `pose.csv`, `quality_frames.csv`, `quality_summary.json` (includes the detection counts), `metadata.json`, `annotated.mp4`, `review_frames/`.
    Record the real-run outcome, including zero detections, by hand.
 4. **Annotate** (raw frames; definitions in docs/LANDMARKS.md; use a pseudonymous annotator id):
    `python -m hamstersense annotation-template --metadata work/clip1/run/metadata.json --kind independent --sample work/clip1/sample.json --split tuning|heldout --out ann_clip1.csv`
