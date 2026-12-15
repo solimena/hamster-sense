@@ -17,9 +17,54 @@ def _tracked():
     return out
 
 
+# The only approved exception: synthetic-UI documentation screenshots (PR #3, round 7).
+# Exact directory, direct children only, .png only, bounded count/size. Everything else stays forbidden.
+EVIDENCE_DIR = "docs/evidence/ui-round7/"
+EVIDENCE_MAX_FILES = 40
+EVIDENCE_MAX_BYTES = 1_500_000
+PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
+
+
+def _is_approved_evidence(path: str) -> bool:
+    return path.startswith(EVIDENCE_DIR) and "/" not in path[len(EVIDENCE_DIR):] and path.lower().endswith(".png")
+
+
+def forbidden_files(files):
+    return [f for f in files if f.lower().endswith(FORBIDDEN) and not _is_approved_evidence(f)]
+
+
 def test_no_media_weights_or_results_in_repo():
-    bad = [f for f in _tracked() if f.lower().endswith(FORBIDDEN)]
-    assert bad == []
+    assert forbidden_files(_tracked()) == []
+
+
+def test_evidence_exception_is_narrowly_scoped():
+    # Other media/weights/results are still rejected, even next to or under the approved directory.
+    assert forbidden_files([EVIDENCE_DIR + "a.png"]) == []
+    for bad in (
+        "docs/evidence/other/a.png",
+        "docs/a.png",
+        "a.png",
+        EVIDENCE_DIR + "sub/a.png",
+        EVIDENCE_DIR + "a.jpg",
+        EVIDENCE_DIR + "clip.mp4",
+        EVIDENCE_DIR + "model.pt",
+        EVIDENCE_DIR + "weights.h5",
+        EVIDENCE_DIR + "result.npy",
+        "docs/evidence/ui-round7-extra/a.png",
+    ):
+        assert forbidden_files([bad]) == [bad], bad
+
+
+def test_approved_evidence_files_are_real_small_pngs():
+    files = [f for f in _tracked() if f.startswith(EVIDENCE_DIR)]
+    assert len(files) <= EVIDENCE_MAX_FILES + 1  # PNGs plus README.md
+    for f in files:
+        assert f.endswith((".png", "README.md")), f
+        if f.endswith(".png"):
+            data = (ROOT / f).read_bytes()
+            assert data.startswith(PNG_MAGIC), f
+            assert len(data) <= EVIDENCE_MAX_BYTES, (f, len(data))
+    assert sum(f.endswith(".png") for f in files) <= EVIDENCE_MAX_FILES
 
 
 def test_apache_license_for_code_only_and_weights_kept_separate():
