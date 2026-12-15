@@ -1,0 +1,30 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+build/
+dist/
+.ipynb_checkpoints/
+# Private recordings, annotations and derived data
+/data/
+/outputs/
+/artifacts/
+/models/
+*.mp4
+*.mov
+*.avi
+*.mkv
+*.h5
+*.hdf5
+*.pt
+*.pth
+*.onnx
+*.ckpt
+*.npy
+*.npz
+.env
+.env.*
+.DS_Store
