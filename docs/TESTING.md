@@ -48,3 +48,11 @@ Real-inference smoke test (yours, optional; never in CI): see README.
 Tested (CPU, deterministic, synthetic scenes with static "enclosure" distractors; no model, GPU, network or real recording): RLE round trip; state rules (tracked, occluded, out of frame, lost, absent, uncertain, drift onto a structure); gate refusals; conservative auto-selection (ambiguous -> the owner chooses); one-tap grid prompt; provenance and lossless key frames with SHA-256; pose-row gating and `run_pipeline` refusing before inference; metrics on known inputs; harness NOT RUN reporting; annotation validation; lazy adapters failing closed; licence registry; official-SAM2 install source; notebook 03 structure; the "Find the animal" screen (unit and a real headless browser at 320, 390 and 430 px).
 
 **Not tested / NOT RUN:** any real detector, SAM 2.1 or tracker on any real hamster video; segmentation IoU or detection accuracy on real data; inference time and GPU memory on a Colab T4; real iPhone Safari. The oracle backends read synthetic ground truth and are test-only.
+
+## Known limitation: the consumer analysis path does not pass the identity track to the pose pipeline
+
+`run_pipeline(identity=...)` and `build_pose_rows(identity=...)` gate pose output on an animal track, and the "Find the animal" screen produces one, but **the consumer app's video analysis does not yet call `find` or pass an identity track**: analyses started from the home dashboard or "Analyse a video" still run the pose model without the gate. Wiring is deliberately not done until a real-video test shows an identification engine worth wiring (see `notebooks/04_sam2_feasibility.ipynb`).
+
+## Standalone SAM 2.1 feasibility notebook (`notebooks/04_sam2_feasibility.ipynb`)
+
+CPU CI dry-runs the notebook's own glue code with stub `torch`/`sam2`/`google.colab` modules and checks that a missing GPU stops with a clear message. SAM 2.1 itself, the T4, the Hugging Face weight download and the tap widget in a real Colab have **not** been run.
