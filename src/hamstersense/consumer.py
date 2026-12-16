@@ -100,13 +100,14 @@ class Consumer:
         self.h_drive = b("hs-ghost", "cloud")
         self.h_video = b("hs-ghost", "film")
         self.h_hist = b("hs-ghost", "clock")
+        self.h_find = b("hs-ghost", "paw")
         self.h_trend, self.h_vetb, self.h_filmb, self.h_aboutb = (w.HTML(layout=full) for _ in range(4))
         self.d_trend = A_Disc(a, "chart", [self.h_trend])
         self.d_vet = A_Disc(a, "alert", [self.h_vetb])
         self.d_film = A_Disc(a, "film", [self.h_filmb])
         self.d_about = A_Disc(a, "info", [self.h_aboutb])
         self.x_intro, self.x_auto, self.x_engine, self.x_diag = (w.HTML(layout=full) for _ in range(4))
-        self.d_expert = A_Disc(a, "flask", [self.x_intro, self.x_auto, self.x_engine, self.h_video, self.h_hist, self.x_diag])
+        self.d_expert = A_Disc(a, "flask", [self.x_intro, self.x_auto, self.x_engine, self.h_video, self.h_find, self.h_hist, self.x_diag])
         self.empty_html = w.HTML(layout=full)
         self.empty_card = w.VBox([self.empty_html, self.h_new], layout=full)
         self.empty_card.add_class("hs-card")
@@ -188,6 +189,7 @@ class Consumer:
         self.h_diary.on_click(lambda _b: self.open_diary())
         self.h_video.on_click(lambda _b: a._go("upload"))
         self.h_hist.on_click(lambda _b: a._open_history())
+        self.h_find.on_click(lambda _b: a.find.open())
         self.h_switch.observe(self._on_switch, names="value")
         self.p_save.on_click(lambda _b: self.save_profile())
         self.p_back.on_click(lambda _b: self.go_home())
@@ -215,6 +217,7 @@ class Consumer:
         self.h_drive.description = t("drive_btn")
         self.h_video.description = t("c_act_video")
         self.h_hist.description = t("c_act_history")
+        self.h_find.description = t("f_open")
         self.d_trend.button.description = t("c_d_trend")
         self.d_vet.button.description = t("c_d_vet")
         self.d_film.button.description = t("c_d_film")
@@ -295,7 +298,7 @@ class Consumer:
         ids = self.store.list() if True else []
         if p is None:
             self.home_body.children = (self.empty_card, self.d_expert.box, self.d_about.box) + (() if self.on_drive else (self.h_drive,))
-            self.d_expert.set_children([self.x_intro, self.h_video, self.h_hist, self.x_engine, self.x_diag])
+            self.d_expert.set_children([self.x_intro, self.h_video, self.h_find, self.h_hist, self.x_engine, self.x_diag])
             self._expert_texts(None)
             return
         res = self.evaluate()
@@ -315,7 +318,7 @@ class Consumer:
         where = tr(L, "c_where_drive" if self.on_drive else "c_where_local")
         self.h_where.value = f'<div class="hs-small">{e(tr(L, "c_storage", where=where))}</div>'
         self._expert_texts(p)
-        self.d_expert.set_children([self.x_intro, self.x_auto, self.x_engine, self.h_video, self.h_hist, self.x_diag])
+        self.d_expert.set_children([self.x_intro, self.x_auto, self.x_engine, self.h_video, self.h_find, self.h_hist, self.x_diag])
         self.home_body.children = (self.card_profile, self.card_overall, self.card_key, self.h_checkin, self.h_weight, self.card_doms, self.h_diary,
                                    self.d_trend.box, self.d_vet.box, self.d_film.box, self.d_expert.box, self.d_about.box, self.h_edit, self.h_where) + (() if self.on_drive else (self.h_drive,))
 

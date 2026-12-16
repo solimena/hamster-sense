@@ -81,3 +81,20 @@ has a symbol and words, and its source is labelled (you reported / automatic, un
 3. A real hamster video analysed with the baseline gives a clean zoomed photograph and no lights changed by the video. *(NOT yet verified with a real model)*
 4. A veterinarian reviews `health/knowledge.py` and the product parameters. *(NOT done)*
 5. A hamster-specific engine is trained and independently validated per domain before any domain leaves GREY because of a video. *(NOT done; see `MODEL_SURVEY.md`)*
+
+## Round 11 amendments: detection-first identification and tracking (P0)
+
+Trigger: two real-video tests failed. The second, with an improved overhead camera, showed SuperAnimal-TopViewMouse landing on **enclosure structures** instead of the hamster. The product objective (health, physical condition and behaviour monitoring) is unchanged, but nothing anatomical or health-related may be derived from a frame in which the animal was not reliably identified.
+
+| ID | Requirement | Status |
+|---|---|---|
+| FR-25 | Detection-first: identify the animal (open-vocabulary detector proposal, or one-tap selection) and segment/track it **before** any landmark or health analysis. | implemented (CPU-tested with synthetic scenes; real detectors and SAM 2.1 NOT run) |
+| FR-26 | One-tap fallback when automatic detection fails or is ambiguous: numbered candidates, or a 3x3 grid of squares; the owner confirms the highlighted shape. | implemented (synthetic video and a real browser at 320/390/430 px) |
+| FR-27 | Every frame has an explicit state: `tracked`, `uncertain`, `occluded`, `out_of_frame`, `lost`, `absent`, `not_selected`. Only `tracked` frames may feed downstream analysis; all others are **unknown, not inactivity**. | implemented |
+| FR-28 | Reliability gate: analysis refuses to start (`IdentificationUnreliable`) without a sufficient animal track; pose rows outside the track or outside the animal mask are `identity_not_established` / `outside_animal`, raw values retained, never valid. | implemented |
+| FR-29 | Provenance: original frames are never modified; boxes, centroids and masks are in original decoded-frame pixels; a resized processing copy is recorded in `backend.processing_transform`; masks are lossless RLE; key original frames are preserved as lossless PNG with SHA-256. | implemented |
+| FR-30 | Movement descriptors (path length, fraction of moving steps, mask area) are derived from tracked frames only, in image pixels, unvalidated, with no physical units; they may later feed GREY automated observations. | implemented as library code (not surfaced to the owner) |
+| FR-31 | A comparative evaluation (detection accuracy, mask IoU, tracking failures, false positives, inference time, GPU memory) on real recordings against independent annotations, with licence/dependency/T4 review, is required **before** any production engine is selected. | harness, annotation page and Colab notebook implemented; **evaluation NOT RUN** |
+| FR-32 | SuperAnimal-TopViewMouse remains only an optional experimental baseline. | done |
+
+Acceptance (Round 11): synthetic CPU tests (tests/test_tracking.py, tests/test_find_animal.py, tests/browser/test_find_browser.py) pass; the evaluation notebook runs on user-selected uploads and reports candidates that cannot load as NOT RUN. **Not accepted until:** the comparison is run on real hamster recordings with independent annotations (overhead and handheld, several coats and backgrounds, occlusion and absence, still and moving), on a free Colab T4. No production engine is selected before that.

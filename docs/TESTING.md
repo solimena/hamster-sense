@@ -42,3 +42,9 @@ Real-inference smoke test (yours, optional; never in CI): see README.
   expert section and Home, scroll to top.
 * **NOT verified:** real iPhone Safari, Colab's output frame and scrolling, real Google Drive, real DeepLabCut inference, veterinary review of the knowledge base,
   user timing of the ten-second goal.
+
+## Round 11 additions (detection-first)
+
+Tested (CPU, deterministic, synthetic scenes with static "enclosure" distractors; no model, GPU, network or real recording): RLE round trip; state rules (tracked, occluded, out of frame, lost, absent, uncertain, drift onto a structure); gate refusals; conservative auto-selection (ambiguous -> the owner chooses); one-tap grid prompt; provenance and lossless key frames with SHA-256; pose-row gating and `run_pipeline` refusing before inference; metrics on known inputs; harness NOT RUN reporting; annotation validation; lazy adapters failing closed; licence registry; official-SAM2 install source; notebook 03 structure; the "Find the animal" screen (unit and a real headless browser at 320, 390 and 430 px).
+
+**Not tested / NOT RUN:** any real detector, SAM 2.1 or tracker on any real hamster video; segmentation IoU or detection accuracy on real data; inference time and GPU memory on a Colab T4; real iPhone Safari. The oracle backends read synthetic ground truth and are test-only.

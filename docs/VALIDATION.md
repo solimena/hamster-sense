@@ -35,3 +35,17 @@ No such evidence exists today. The mouse baseline has not been validated on hams
 
 Veterinary knowledge base: sources and retrieval date are in `health/knowledge.py` (MSD/Merck Veterinary Manual pet-owner pages, Chewy education pages
 written with exotic-vet input, Wood Green). Urgency classes (RED/YELLOW) are a product decision from that wording. **Not reviewed by a veterinarian.**
+
+## Round 11: identification and tracking evaluation protocol
+
+**Status: NOT RUN.** No real hamster recording and no independent annotation exist in the development environment, so no detector, SAM 2.1 or tracker result has been measured. No production engine is selected.
+
+Required before selection (`notebooks/03_detection_tracking_eval.ipynb`, `src/hamstersense/evaluation`):
+- Recordings: overhead and handheld; several animals and coat colours; complex enclosure backgrounds; occlusion and animal absence; stationary and moving animals. Free Colab T4 runtime.
+- Reference: independent box annotations on ~30 sampled frames per video, made with `annotate_boxes.html` (never shows model output); present / absent / hidden flags; optional masks.
+- Metrics (fixed definitions, not tuned): precision/recall at box IoU >= 0.5 where *predicted present = state tracked*; false-positive rate on absent frames; mean mask IoU (against the annotated mask, otherwise the annotated box, reported as such); wrong-object frames (tracked box IoU < 0.1 with the annotated animal); lost events; seconds per frame; GPU peak allocated memory (`torch.cuda.max_memory_allocated`, n/a without CUDA); model identifier and revision; package versions.
+- Two modes per candidate: `auto` (detector proposal; ambiguous = needs selection) and `tap` (the first annotated box as the prompt, an upper bound for the one-tap fallback).
+- Candidates that cannot load are reported NOT RUN with the reason.
+- Licence, dependency and Colab T4 feasibility are recorded per candidate; T4 feasibility is "not verified" until measured.
+
+Synthetic tests only prove that the harness, states, gate and provenance behave as specified. They say nothing about any real model.

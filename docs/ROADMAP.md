@@ -23,3 +23,7 @@ No delivery dates or claims of clinical efficacy. HS-001 is the only active *eng
 | C-5 | Per-domain validation of any automated indicator | a domain may leave GREY only with recorded validation for that exact measurement |
 | C-6 | Usability study with owners (ten-second test, check-in time) | recorded results |
 
+
+## Round 11: detection-first identification (P0, in PR #3 by owner instruction)
+
+Implemented: tracking package, one-tap fallback, reliability gate, pose-row gating, evaluation harness, annotation page, evaluation notebook, "Find the animal" expert screen. **Next, blocked on real data:** run the comparison on real recordings (T4), select or reject candidates, then connect the chosen engine to the home dashboard and to movement/posture/activity observations. Hamster-specific landmark models (docs/HAMSTER_LANDMARKS.md) remain later work; reliable segmentation and tracking do not wait for them.

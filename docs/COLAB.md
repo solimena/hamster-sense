@@ -87,3 +87,7 @@ the Home button in the top bar returns from any screen. Every new screen starts 
 Colab's output frame or on an iPhone). Library output from the engine install, model load and inference is written to `technical.log` in the runtime and is
 shown only in the expert section. Profiles and the diary are stored privately: in the session, or in `MyDrive/HamsterSense/animals` after the same Drive opt-in
 as the history. Notebook install line is unchanged (`.[notebook]`; the heavy engine is still installed lazily).
+
+## Round 11: find-the-animal evaluation (`notebooks/03_detection_tracking_eval.ipynb`)
+
+Run on a T4 runtime. Steps: set up (installs the pinned code, transformers 4.57.6 and the official SAM 2 repository at a pinned commit, only when ticked) -> download the annotation page and annotate on your phone or computer (video stays on that device) -> upload videos with matching `.json` annotations -> run -> download `REPORT.md` and `results.json` (numbers only). Uploads are user-selected; no video or frame is saved or sent anywhere. Not yet run in Colab. The same screen is available in the app: expert section, *Find the animal (experimental)*.

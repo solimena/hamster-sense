@@ -393,3 +393,7 @@ def e(x) -> str:
 from hamstersense.i18n_consumer import STRINGS as _CONSUMER_STRINGS  # noqa: E402
 
 _S.update(_CONSUMER_STRINGS)
+
+from hamstersense.i18n_find import STRINGS as _FIND_STRINGS  # noqa: E402
+
+_S.update(_FIND_STRINGS)

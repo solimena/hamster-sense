@@ -39,3 +39,17 @@ domain; an automated observation can only be GREY; the consumer layer never writ
 and `.../history`). Engines implement `pose.protocol`; adding a hamster-specific engine means a new adapter plus a registry entry and a validation record,
 never a change to the rules. Third-party output during install, load and inference is redirected to `technical.log` (`techlog.quiet`), shown only in the
 expert section. The landmark schema is in `HAMSTER_LANDMARKS.md`; model selection in `MODEL_SURVEY.md`.
+
+## Round 11: detection-first layer
+
+```
+video -> VideoReader (original frames, orientation-corrected)
+      -> tracking.pipeline.propose   (Detector.detect on a few frames; auto-select ONLY if exactly one plausible candidate is seen in >= 2 probe frames)
+         or owner one-tap (numbered candidate / 3x3 grid cell)            -> Prompt(frame, box|point, source)
+      -> VideoTracker.track          (SAM 2.1 / motion baseline / test oracle) -> Observation(mask, box, score?) per frame
+      -> tracking.rules.classify     (documented rules; unvalidated product parameters in TrackingConfig) -> FrameTrack(state, reasons, ...)
+      -> tracking.gate.evaluate_gate (>= 50 % tracked, >= 15 tracked frames, <= 30 % uncertain) -> reliable | IdentificationUnreliable
+      -> only TRACKED frames: pose rows (status identity_not_established / outside_animal otherwise), motion descriptors, future indicators
+```
+
+Backends sit behind `tracking.backends.base.{Detector, VideoTracker}` and import their libraries lazily (`BackendUnavailable`, never a silent substitute). `tracking.registry` lists candidates with licences (read from model cards / READMEs, 2026-12-16) and whether their packages are importable. SAM 2.1 receives a **processing copy** (JPEG frames, longest side <= 640 px by default); masks are resized back to the original frame size and the transform is recorded. SAM 2 is installed from the official `facebookresearch/sam2` repository at a pinned commit (the `sam2` package on PyPI is a third-party repackaging and is not used). The tracking core does not import `health`, `pose` or any model library; `health` does not import `tracking`.

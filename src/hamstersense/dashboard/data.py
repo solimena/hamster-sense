@@ -11,17 +11,19 @@ from pathlib import Path
 from hamstersense.report.exports import read_pose_csv
 from hamstersense.schema import (
     LIMITATIONS,
+    STATUS_IDENTITY_UNRELIABLE,
     STATUS_INVALID,
     STATUS_LOW_CONFIDENCE,
     STATUS_MISSING,
     STATUS_NO_DETECTION,
     STATUS_NOT_PROCESSED,
     STATUS_OK,
+    STATUS_OUTSIDE_ANIMAL,
     STATUS_UNSUPPORTED_VIEW,
 )
 
 STATUS_ORDER = (STATUS_OK, STATUS_LOW_CONFIDENCE, STATUS_UNSUPPORTED_VIEW, STATUS_INVALID, STATUS_MISSING,
-                STATUS_NO_DETECTION, STATUS_NOT_PROCESSED)  # fmt: skip
+                STATUS_NO_DETECTION, STATUS_NOT_PROCESSED, STATUS_IDENTITY_UNRELIABLE, STATUS_OUTSIDE_ANIMAL)  # fmt: skip
 STATUS_TEXT = {
     STATUS_OK: "accepted (confidence >= pipeline threshold)",
     STATUS_LOW_CONFIDENCE: "low confidence (raw value kept, not accepted)",
@@ -30,6 +32,8 @@ STATUS_TEXT = {
     STATUS_MISSING: "missing (model returned no value for this landmark)",
     STATUS_NO_DETECTION: "no detection in this frame",
     STATUS_NOT_PROCESSED: "frame not processed by the model",
+    STATUS_IDENTITY_UNRELIABLE: "animal not reliably identified in this frame (raw value kept, not accepted; unknown, not inactivity)",
+    STATUS_OUTSIDE_ANIMAL: "point outside the tracked animal (raw value kept, not accepted)",
 }
 
 # Exploratory classes derived from the RAW prediction, independent of the camera view. The pipeline status of a cell in an unsupported view is always

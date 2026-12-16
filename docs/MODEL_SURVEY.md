@@ -67,3 +67,17 @@ No model was run on hamster video. No hamster annotations exist. Licences marked
 * SAM 2: https://ai.meta.com/blog/segment-anything-2/ and https://github.com/facebookresearch/sam2
 * Ultralytics licensing: https://www.ultralytics.com/licensing
 * Mouse pose estimation from depth images (includes hamster results): https://arxiv.org/pdf/1511.07611
+
+## Round 11: detection and segmentation candidates (retrieved 2026-12-16)
+
+| Candidate | Licence as found | Notes |
+|---|---|---|
+| SAM 2.1 (facebookresearch/sam2) | code and checkpoints Apache-2.0 (README); Python >= 3.10, torch >= 2.5.1, torchvision >= 0.20.1; checkpoints tiny 38.9M, small 46M, base+ 80.8M, large 224.4M parameters | README gives speeds on A100 and no VRAM figures: **T4 memory not verified**. Video API read from the repository at commit 2b90b9f (`from_pretrained`, `init_state(offload_video_to_cpu, offload_state_to_cpu)`, `add_new_points_or_box`, `propagate_in_video`). Install from the official repository: the PyPI `sam2` package is a third-party repackaging. |
+| OWLv2 (`google/owlv2-base-patch16-ensemble`) | model card Apache-2.0, 0.2B parameters | Open-vocabulary, text query "hamster". NOT tested on hamsters. |
+| Grounding DINO (`IDEA-Research/grounding-dino-base`) | model card Apache-2.0, 0.2B parameters | Text-grounded detector. NOT tested on hamsters. |
+| YOLO-World | repository README states GPL-3.0 (some hosted metadata says Apache-2.0: conflict; treated as GPL) | Not integrated. |
+| Ultralytics YOLO | AGPL-3.0 or enterprise licence | Not integrated. |
+| Florence-2 | not researched | Not evaluated. |
+| OpenCV MOG2 | OpenCV Apache-2.0 | Classical baseline; follows moving objects only. |
+
+No candidate has been run on a hamster recording or on a Colab T4. Selection requires the evaluation in docs/VALIDATION.md.

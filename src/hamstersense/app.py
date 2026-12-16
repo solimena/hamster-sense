@@ -234,6 +234,8 @@ class App:
                 self.recovered = []
         from hamstersense.consumer import Consumer
         self.consumer = Consumer(self)
+        from hamstersense.findanimal import FindAnimal
+        self.find = FindAnimal(self)
         self._texts()
         self._go(start if start in self.screens else "upload")
         self._refresh()
@@ -578,6 +580,8 @@ class App:
         self.home_btn.description = tr(L, "c_act_home")
         if getattr(self, "consumer", None) is not None:
             self.consumer.retext()
+        if getattr(self, "find", None) is not None:
+            self.find.retext()
 
     # ------------------------------------------------------------------ navigation: exactly one screen at a time
     def _go(self, screen: str) -> None:

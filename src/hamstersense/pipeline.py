@@ -18,6 +18,7 @@ import numpy as np
 import hamstersense
 from hamstersense.io.video import VideoReader
 from hamstersense.pose.protocol import PoseEstimator
+from hamstersense.tracking import require_reliable
 from hamstersense.quality.checks import QualityConfig, assess_frame
 from hamstersense.report.exports import (
     build_pose_rows,
@@ -61,6 +62,7 @@ def run_pipeline(
     independent_sample: str | Path | None = None,
     reveal_independent_overlays: bool = False,
     progress: Callable[[str, float], None] | None = None,
+    identity=None,
 ) -> dict:
     """Run the pipeline. ``progress(stage, fraction)`` is an optional callback for UIs.
 
@@ -74,6 +76,10 @@ def run_pipeline(
 
     if camera_view not in DECLARABLE_VIEWS:
         raise ValueError(f"camera_view must be one of {DECLARABLE_VIEWS}")
+    if identity is not None:  # detection-first gate: anatomical analysis never starts without a reliable animal track
+        pass
+    if identity is not None:
+        require_reliable(identity)
     if not 0.0 <= confidence_threshold <= 1.0:
         raise ValueError("confidence_threshold must be within [0, 1]")
     started = datetime.now(timezone.utc)
@@ -114,7 +120,7 @@ def run_pipeline(
     tick("writing exports", 0.75)
     model = adapter.info()  # re-read: adapters may record upstream API details during predict()
     rows = build_pose_rows(session_id, video.info.timestamps_s, predictions, model, camera_view, confidence_threshold,
-                          frame_size=(video.info.width, video.info.height))
+                          frame_size=(video.info.width, video.info.height), identity=identity)
 
     out.mkdir(parents=True, exist_ok=True)
     write_pose_csv(out / "pose.csv", rows)
@@ -212,6 +218,9 @@ def run_pipeline(
             "quality": quality_config.to_dict(),
             **(extra_config or {}),
         },
+        "identity": None if identity is None else {
+            "gate": require_reliable(identity).to_dict(), "prompts": [p.__dict__ for p in identity.prompts], "backend": identity.backend,
+            "provenance": identity.provenance, "note": "animal identification gate; frames outside the TRACKED state carry status identity_not_established"},
         "independent_sample": (
             None if sample is None else {
                 "sha256": hashlib.sha256(Path(independent_sample).read_bytes()).hexdigest(),

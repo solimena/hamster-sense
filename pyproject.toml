@@ -28,7 +28,7 @@ hamstersense = "hamstersense.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-hamstersense = ["annotate/*.html"]
+hamstersense = ["annotate/*.html", "evaluation/*.html"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

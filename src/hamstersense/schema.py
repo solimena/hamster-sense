@@ -45,9 +45,11 @@ STATUS_UNSUPPORTED_VIEW = "unsupported_view"  # raw retained, valid=false
 STATUS_NOT_PROCESSED = "not_processed"  # frame absent from model output
 # Non-finite values, confidence outside [0, 1] or coordinates outside the frame: nulled, not retained.
 STATUS_INVALID = "invalid_prediction"
+STATUS_IDENTITY_UNRELIABLE = "identity_not_established"  # the animal was not reliably identified/tracked in this frame (raw kept, valid=false)
+STATUS_OUTSIDE_ANIMAL = "outside_animal"  # keypoint lies outside the tracked animal mask (e.g. on an enclosure structure; raw kept, valid=false)
 ALL_STATUSES = (
     STATUS_OK, STATUS_LOW_CONFIDENCE, STATUS_MISSING, STATUS_NO_DETECTION,
-    STATUS_UNSUPPORTED_VIEW, STATUS_NOT_PROCESSED, STATUS_INVALID,
+    STATUS_UNSUPPORTED_VIEW, STATUS_NOT_PROCESSED, STATUS_INVALID, STATUS_IDENTITY_UNRELIABLE, STATUS_OUTSIDE_ANIMAL,
 )  # fmt: skip
 
 # Quality flag values.

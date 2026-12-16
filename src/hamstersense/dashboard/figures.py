@@ -7,7 +7,8 @@ from hamstersense.dashboard import data as D
 # Okabe-Ito colour-blind-safe palette
 PALETTE = ["#0072B2", "#D55E00", "#009E73", "#CC79A7", "#E69F00", "#56B4E9", "#F0E442", "#000000"]
 STATUS_COLOR = {"ok": "#009E73", "low_confidence": "#E69F00", "unsupported_view": "#CC79A7", "invalid_prediction": "#D55E00",
-                "missing": "#999999", "no_detection": "#555555", "not_processed": "#DDDDDD"}  # fmt: skip
+                "missing": "#999999", "no_detection": "#555555", "not_processed": "#DDDDDD",
+                "identity_not_established": "#7A5195", "outside_animal": "#8C564B"}  # fmt: skip
 
 
 def _go():

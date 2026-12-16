@@ -32,6 +32,10 @@ Finished analyses are saved in a private history (your own Google Drive, if you 
 
 Annotation and accuracy evaluation are a separate expert workflow (`notebooks/02_expert_annotation_validation.ipynb`). **The Colab workflow, GPU path and real model have not been run yet** (see `docs/COLAB.md`, `docs/TESTING.md`).
 
+## Round 11: finding the animal first
+
+Real tests showed the mouse pose model latching onto enclosure structures. HamsterSense now identifies and tracks the animal **before** any landmark or health analysis: automatic detection proposal or one-tap selection, SAM 2.1 / baseline tracking, explicit per-frame states (tracked, uncertain, occluded, out of frame, lost, absent), and a gate that blocks downstream analysis when identification is unreliable. The comparison of candidate detectors/trackers on real hamster recordings is **not yet run** and no production engine is selected: see `docs/VALIDATION.md` and `notebooks/03_detection_tracking_eval.ipynb`.
+
 ## HS-001 (v0.1): pose-estimation proof of concept
 Scope: read a clip, flag basic quality, run a pose adapter, export versioned CSV/JSON, an annotated video and review frames, and evaluate against manual annotations. Nothing is derived from the poses (no speed, activity, posture, gait, behaviour or health values).
 

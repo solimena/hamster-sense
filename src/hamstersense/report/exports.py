@@ -13,12 +13,14 @@ from hamstersense.schema import (
     QUALITY_COLUMNS,
     SCHEMA_VERSION,
     ALL_STATUSES,
+    STATUS_IDENTITY_UNRELIABLE,
     STATUS_INVALID,
     STATUS_LOW_CONFIDENCE,
     STATUS_MISSING,
     STATUS_NO_DETECTION,
     STATUS_NOT_PROCESSED,
     STATUS_OK,
+    STATUS_OUTSIDE_ANIMAL,
     STATUS_UNSUPPORTED_VIEW,
     SUPPORTED_VIEWS,
 )
@@ -32,6 +34,8 @@ def build_pose_rows(
     camera_view: str,
     confidence_threshold: float,
     frame_size: tuple[int, int] | None = None,
+    identity=None,
+    mask_dilation_px: int = 15,
 ) -> list[dict]:
     """One row per (frame, native landmark). Invalid/missing coordinates are null (None).
 
@@ -39,6 +43,7 @@ def build_pose_rows(
     ``frame_size`` = (width, height)) are NOT retained: status ``invalid_prediction``, nulls, valid=false.
     """
     by_frame = {p.frame_index: p for p in predictions}
+    tracked, masks = _identity_lookup(identity, mask_dilation_px)
     view_ok = camera_view in SUPPORTED_VIEWS
     rows: list[dict] = []
     for i, ts in enumerate(timestamps_s):
@@ -67,7 +72,11 @@ def build_pose_rows(
                     row["status"] = STATUS_INVALID
                 else:
                     row["x_px"], row["y_px"], row["confidence"] = kp.x, kp.y, kp.confidence
-                    if not view_ok:
+                    if identity is not None and i not in tracked:
+                        row["status"] = STATUS_IDENTITY_UNRELIABLE  # raw kept, never accepted: the animal was not reliably identified here
+                    elif identity is not None and i in masks and not _inside(masks[i], kp.x, kp.y):
+                        row["status"] = STATUS_OUTSIDE_ANIMAL
+                    elif not view_ok:
                         row["status"] = STATUS_UNSUPPORTED_VIEW
                     elif kp.confidence < confidence_threshold:
                         row["status"] = STATUS_LOW_CONFIDENCE
@@ -76,6 +85,29 @@ def build_pose_rows(
                         row["valid"] = True
             rows.append(row)
     return rows
+
+
+def _identity_lookup(identity, dilation_px: int):
+    """(set of TRACKED frame indices, {frame: dilated bool mask}) from a tracking.TrackResult, or (set(), {}) without one."""
+    if identity is None:
+        return set(), {}
+    import cv2
+    from hamstersense.tracking import TrackState, mask_from_rle
+    tracked, masks = set(), {}
+    for f in identity.frames:
+        if f.state == TrackState.TRACKED:
+            tracked.add(f.frame_index)
+            if f.mask_rle is not None:
+                m = mask_from_rle(f.mask_rle).astype("uint8")
+                if dilation_px > 0:
+                    m = cv2.dilate(m, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * dilation_px + 1, 2 * dilation_px + 1)))
+                masks[f.frame_index] = m.astype(bool)
+    return tracked, masks
+
+
+def _inside(mask, x: float, y: float) -> bool:
+    xi, yi = int(x), int(y)
+    return 0 <= yi < mask.shape[0] and 0 <= xi < mask.shape[1] and bool(mask[yi, xi])
 
 
 def _plausible(kp, frame_size) -> bool:
