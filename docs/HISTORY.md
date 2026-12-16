@@ -22,20 +22,44 @@
 * Deleting an entry on Drive uses the filesystem; Drive may keep deleted files in its Trash until the person empties it. The app says so.
 * The real Drive mount and Google's permission window are **not verified** here (no Colab). Everything else is tested against a plain folder behind an injected mounter.
 
-## What an entry contains
+## Two archive modes: compact (default) and full (opt-in)
 
-`entries/<UTC timestamp>-<video SHA-256 prefix>-<random>/` with `entry.json` and `work/`:
+**Compact archive (default).** Versioned `entry.json` (schema, model identity and revision, settings, software fingerprint, the source video's SHA-256, device record, manifest) plus:
 
-* `work/run/**` (poses, quality, metadata, provenance, annotated video, review frames, best frame), `independent_sample.json`, `independent_frames/**`, `annotation_tool.html`, `playback/annotated_h264.mp4`.
-* `entry.json`: schema, the video's SHA-256, name, size and frame count, declared camera view, the model identity, the settings that matter, a **fingerprint** (see below), the inference **device record**, a manifest (SHA-256 and size of every file), `original_video_stored: false`, `scientific_validation_claimed: false`. Everything is read back from the run's own files, so the history cannot disagree with the exports.
+* `run/pose.csv.xz`, `run/quality_frames.csv.xz`: the coordinates, timestamps, raw confidence and quality tables, **losslessly** compressed (xz). Every file records both the SHA-256 of the stored bytes and of the original bytes; opening verifies both, so a decompression that did not return exactly what was analysed is refused.
+* `run/metadata.json.xz`, `quality_summary.json.xz`, `provenance_notebook.json.xz`, `best_frame.json.xz` (and `input_conversion.json.xz` when the video was converted): model, configuration, provenance.
+* `representative.jpg`: **one** JPEG of the representative frame (quality 85, lowered step by step only if it would exceed a 200 KB budget; the quality used is recorded). It is the only lossy file and the entry says so.
 
-Important privacy facts: an entry **does** contain image content from the video (about 20 raw sample frames, review frames and an annotated copy of the video). It **never** contains the original video, model weights or anything about other people. A typical entry is a few to a few tens of MB (the size is shown on its row), so delete what you do not need.
+Not kept in compact mode, and listed as such in `entry.json` (`archive.not_kept`) and on the Results screen as *not available*, which is different from *retained*: the original video, the annotated video, review frames, the independent sample frames and annotation files, complete logs, generated HTML reports, ZIP archives and model weights.
 
-Entries are **atomic**: written into a hidden `.incoming-*` folder and renamed into place as the last step, so a disconnection during a save leaves no visible half entry (leftover temporary folders older than an hour are cleaned up). There is **no central index file**: the list is read from the entries themselves, so one damaged entry (reported as "could not be read") never affects the others. Opening verifies every file against its recorded SHA-256.
+**What is regenerated on demand, without inference or a GPU:** the Results screen (frame, four measures, tiles), charts, the in-app report, the ZIP (built in a temporary folder, never stored) and the landmark overlay of the representative frame (redrawn from the stored JPEG and pose table with the same drawing and caption code as the original; because it sits on a JPEG copy it is not pixel-identical to the original PNG). The annotated video cannot be regenerated: the original video is not kept. The page says so.
+
+**Full archive (explicit opt-in).** Choose *Keep full archives instead* under *What is kept?* on the start screen. After inference finishes, a confirmation screen shows the **exact** size of a full archive next to the compact one, measured by building both in a temporary folder, and offers *Save full archive* or *Save compact archive*. Nothing is saved until you choose; if the page is closed in between, the finished run is recovered as a *compact* archive (the minimal default). Full adds: one annotated video (the browser-playable copy; never both renderings), the review frames, the independent sample declaration and its raw frames, and the remaining run files. `annotation_tool.html` is **not** stored: it embeds the same frames, so it is rebuilt from the stored frames when the entry is opened. The original video is never stored in either mode.
+
+### Measured sizes
+
+`python scripts/benchmark_history_storage.py` (synthetic data only; no model, no GPU, no network). Measured in the development workspace on a 720x1280, 389-frame (13 s) synthetic clip of noisy texture, run through the real pipeline with the 5-landmark stand-in (the clip's own file is 10.8 MB and is never stored):
+
+| | measured |
+|---|---|
+| Raw run files (annotated video 11.4 MB, two best-frame PNGs 2.0 MB each, `pose.csv` 161.8 KB, ...) | ~15.7 MB |
+| **Compact archive**, whole store on disk (7 files incl. `entry.json`) | **213 KB** (JPEG 189 KB, pose 13 KB, quality 2.5 KB, metadata and provenance ~4 KB) |
+| Compact, with a 27-landmark pose table of noisy random-walk coordinates (a deliberately hard case for lossless coding) | **292 KB** (pose 92 KB) |
+| **Full archive** | **123 MB** (lossless PNG review and sample frames dominate) |
+
+So the compact target (< 500 KB for a typical 13 s analysis) is met on this benchmark, with the noisy synthetic frame as a pessimistic JPEG case and noisy coordinates as a pessimistic table case. **Not measured:** a real model's output, a real phone video's JPEG size, and Google Drive's own accounting (Drive counts bytes the same way as the file system here, but this was not checked). The full archive is large precisely because it keeps lossless frames: that is why its exact size is shown before it is saved.
+
+Entries are **atomic**: written into a hidden `.incoming-*` folder and renamed into place as the last step, so a disconnection during a save leaves no visible half entry (leftover temporary folders older than an hour are cleaned up). There is **no central index file**: the list is read from the entries themselves, so one damaged entry (reported as "could not be read") never affects the others. Opening verifies every file against its recorded SHA-256. Entries written by the first version of this feature (schema 1, which stored everything uncompressed) are still readable and count as *full*.
+
+## Storage used, deletion and cleanup
+
+* The start screen and the history list show **the storage HamsterSense occupies**, measured by summing every file under the history folder, separately for Google Drive and for the session.
+* **One analysis:** *Delete* on its row (second tap to confirm). **Bulk cleanup:** *Clean up storage* on the history screen offers *Keep the newest 5, delete the rest* (only offered with more than five analyses) and *Delete all saved analyses*, each with an explicit *Yes, delete* / *Keep it* and the space freed reported afterwards. On Google Drive, deleted files can stay in the Drive Trash until you empty it.
+* **Temporary versus permanent:** everything made while working (the uploaded video, normalised copies, review frames, the run folder, the ZIP, the folders created when an entry is opened or exported) lives in the Colab runtime (`work/`, `results/`) and is lost on disconnection. Only `entries/` is ever written to Google Drive (plus a short README in the `HamsterSense` folder); a test lists every file the Drive receives. A ZIP is built from an entry on demand and is never stored.
 
 ## Opening, duplicates and recovery
 
-* **Immediately on launch** the start screen shows the latest saved analysis and **Saved analyses (n)**. **Open** copies the entry into a local scratch folder, verifies it, and draws the usual Results screen: frame, the four separate measures, annotated video, report, ZIP. **No model is built and no inference runs.** The page says *"Nothing was analysed again"* and that the original video is not in the history.
+* **Immediately on launch** the start screen shows the latest saved analysis and **Saved analyses (n)**. **Open** copies the entry into a local scratch folder, verifies it, and draws the usual Results screen: frame, the four separate measures, report and ZIP (and the annotated video for a full archive). **No model is built and no inference runs.** The page says *"Nothing was analysed again"* and that the original video is not in the history.
 * **Duplicate detection.** After a video arrives (and before anything heavy starts) its SHA-256 is compared with the history (Drive included once connected). A match opens a confirmation screen:
   * same video **and** same fingerprint: *"You already analysed this video"* with **Open the saved result** / **Analyse again anyway**;
   * same video, different fingerprint: *"analysed before … but with a different model / settings / software versions"* naming which group differs, with the same two choices. Re-analysing creates a **separate** entry; nothing is overwritten.

@@ -23,7 +23,7 @@ from typing import Callable
 from hamstersense import colab
 from hamstersense.dashboard import data as D
 from hamstersense.dashboard import lite
-from hamstersense.history import Entry, History, HistoryError, fingerprint_diff, fingerprint_id, make_fingerprint
+from hamstersense.history import MODE_COMPACT, MODE_FULL, Entry, History, HistoryError, estimate_archive, fingerprint_diff, fingerprint_id, make_fingerprint
 from hamstersense.i18n import AUTH_KEYS, LANGS, VIEW_KEYS, detect_language, e, tr
 from hamstersense.media import _sha256, normalize_video
 from hamstersense.ui_theme import CSS, banner, brand, icon
@@ -313,9 +313,14 @@ class App:
         self.drive_info = Disclosure(w, "", "info")
         self.drive_info.set_children([self.drive_hint])
         self.drive_msg = w.HTML(layout=full)
+        self.archive_mode = MODE_COMPACT  # what is saved after an analysis: compact (default) or full (explicit opt-in)
+        self.keep_html = w.HTML(layout=full)
+        self.mode_btn = self._btn("hs-secondary", "sliders")
+        self.keep_info = Disclosure(w, "", "info")
+        self.keep_info.set_children([self.keep_html, self.mode_btn])
         self.copy_btn = self._btn("hs-ghost", "cloud")
         self.copy_btn.layout = w.Layout(width="100%", display="none")
-        self.hist_card = w.VBox([self.hist_head, self.hist_btns, self.drive_btn, self.drive_info.box, self.drive_msg, self.copy_btn], layout=full)
+        self.hist_card = w.VBox([self.hist_head, self.hist_btns, self.drive_btn, self.drive_info.box, self.drive_msg, self.copy_btn, self.keep_info.box], layout=full)
         self.hist_card.add_class("hs-card")
         self.hist_card.add_class("hs-stack")
         self.screens = {}
@@ -327,8 +332,10 @@ class App:
         self.cf_open = self._btn("hs-primary", "folder")
         self.cf_again = self._btn("hs-secondary", "refresh")
         self.cf_cpu = self._btn("hs-secondary", "cpu")
+        self.cf_save_full = self._btn("hs-secondary", "download")
+        self.cf_save_compact = self._btn("hs-primary", "download")
         self.cf_cancel = self._btn("hs-ghost", "back")
-        self.screens["confirm"] = w.VBox([self.cf_card, self.cf_open, self.cf_again, self.cf_cpu, self.cf_cancel], layout=full)
+        self.screens["confirm"] = w.VBox([self.cf_card, self.cf_open, self.cf_again, self.cf_cpu, self.cf_save_compact, self.cf_save_full, self.cf_cancel], layout=full)
         # --- history screen: every saved analysis, with open / export / delete
         self.hs_new = self._btn("hs-primary", "plus")
         self.hs_head = w.HTML(layout=full)
@@ -337,9 +344,19 @@ class App:
         self.hs_list = w.VBox([], layout=full)
         self.hs_list.add_class("hs-stack")
         self.hs_more = self._btn("hs-ghost", "chevron")
+        self.confirm_cleanup = None
+        self.hs_clean_html = w.HTML(layout=full)
+        self.hs_keep5_btn = self._btn("hs-ghost", "trash")
+        self.hs_all_btn = self._btn("hs-ghost", "trash")
+        self.hs_cyes = self._btn("hs-secondary", "trash")
+        self.hs_cno = self._btn("hs-ghost", "back")
+        self.hs_cyes.layout = w.Layout(width="100%", display="none")
+        self.hs_cno.layout = w.Layout(width="100%", display="none")
+        self.hs_clean = Disclosure(w, "", "trash")
+        self.hs_clean.set_children([self.hs_clean_html, self.hs_keep5_btn, self.hs_all_btn, self.hs_cyes, self.hs_cno])
         self.hs_more.layout = w.Layout(width="100%", display="none")
         self.hs_bad = w.HTML(layout=full)
-        self.screens["history"] = w.VBox([self.hs_new, self.hs_head, self.hs_msg, self.hs_out, self.hs_list, self.hs_more, self.hs_bad], layout=full)
+        self.screens["history"] = w.VBox([self.hs_new, self.hs_head, self.hs_msg, self.hs_out, self.hs_list, self.hs_more, self.hs_clean.box, self.hs_bad], layout=full)
         # --- processing screen
         self.progress = w.HTML(layout=full)
         self.screens["processing"] = w.VBox([self.progress], layout=full)
@@ -433,6 +450,15 @@ class App:
         self.cf_again.on_click(self._on_cf_again)
         self.cf_cpu.on_click(self._on_cf_cpu)
         self.cf_cancel.on_click(self._on_cf_cancel)
+        self.cf_save_full.on_click(lambda _b: self._on_cf_save(MODE_FULL))
+        self.cf_save_compact.on_click(lambda _b: self._on_cf_save(MODE_COMPACT))
+        self.mode_btn.on_click(self._on_mode)
+        self.keep_info.button.on_click(self.keep_info.toggle)
+        self.hs_clean.button.on_click(self.hs_clean.toggle)
+        self.hs_keep5_btn.on_click(lambda _b: self._ask_cleanup("keep5"))
+        self.hs_all_btn.on_click(lambda _b: self._ask_cleanup("all"))
+        self.hs_cyes.on_click(self._cb(self._do_cleanup))
+        self.hs_cno.on_click(lambda _b: self._ask_cleanup(None))
         for d in (self.other, self.advanced, self.more, self.drive_info) + self.discs:
             d.button.on_click(self._disc_cb(d))
 
@@ -530,6 +556,8 @@ class App:
         self.cf_again.description = tr(L, "cf_again")
         self.cf_cpu.description = tr(L, "cf_cpu_go")
         self.cf_cancel.description = tr(L, "cf_cancel")
+        self.keep_info.button.description = tr(L, "keep_title")
+        self.hs_clean.button.description = tr(L, "clean_title")
         self._render_history_card()
         if self.screen == "history":
             self._render_history_screen()
@@ -778,9 +806,17 @@ class App:
         if ctx is None:
             return
         kind = ctx["kind"]
-        for b in (self.cf_open, self.cf_again, self.cf_cpu):
+        for b in (self.cf_open, self.cf_again, self.cf_cpu, self.cf_save_full, self.cf_save_compact):
             b.layout.display = "none"
-        if kind == "dup":
+        self.cf_cancel.layout.display = "none" if kind == "save" else "flex"
+        if kind == "save":
+            est = ctx["estimate"]
+            title, body = tr(L, "cf_save_title"), tr(L, "cf_save_body", full=human_size(est[MODE_FULL]), compact=human_size(est[MODE_COMPACT]))
+            self.cf_save_full.description = tr(L, "cf_save_full", size=human_size(est[MODE_FULL]))
+            self.cf_save_compact.description = tr(L, "cf_save_compact", size=human_size(est[MODE_COMPACT]))
+            self.cf_save_full.layout.display = self.cf_save_compact.layout.display = "flex"
+            extra = banner("info", e(tr(L, "cf_save_note")))
+        elif kind == "dup":
             t = ctx["target"]
             when = self._when(t.created)
             if not ctx["diff"]:
@@ -794,9 +830,9 @@ class App:
             title, body = tr(L, "cf_cpu_title"), tr(L, "cf_cpu_body")
             self.cf_cpu.layout.display = "flex"
             extra = "" if self.history.drive is not None else banner("warn", e(tr(L, "cf_cpu_lost")))
-        name = ctx["source"].name if ctx.get("source") else ""
+        name = (ctx["source"].name if ctx.get("source") else "") if kind != "save" else ""
         file_line = f'<div class="hs-file" style="margin:10px 0">{icon("film", 22)}<div class="hs-fn">{e(name)}</div></div>' if name else ""
-        icn = "cpu" if kind == "cpu" else "clock"
+        icn = "cpu" if kind == "cpu" else ("download" if kind == "save" else "clock")
         self.cf_html.value = (f'<div class="hs-h1" style="display:flex;gap:10px;align-items:center">{icon(icn, 24)}<span>{e(title)}</span></div>{file_line}'
                               f'<div class="hs-sub" style="margin-top:6px">{e(body)}</div><div style="margin-top:10px">{extra}</div>')
 
@@ -855,14 +891,16 @@ class App:
             if conv is False:  # analysis failed and was reported on the Upload screen
                 self._go("upload")
                 return None
-            self.stage_i = 4
-            self._progress_render()
-            self._phase_history()
-            self._phase_persist()
-            self._phase_render()
-            self._results_view("main")
-            self._go("results")
-            return self.result
+            if self.archive_mode == MODE_FULL:
+                # a full archive is an explicit opt-in with its exact size shown BEFORE anything is saved; the finished analysis waits in the runtime
+                try:
+                    ctx["estimate"] = estimate_archive(self.result["work"])
+                    self.busy = False
+                    self._show_confirm(ctx, "save")
+                    return None
+                except Exception as ex:  # noqa: BLE001 - no estimate, no full archive: save the compact one
+                    self.last_error = ex
+            return self._finish(MODE_COMPACT)
         except Exception as ex:  # noqa: BLE001 - defensive: even a bug in the phases themselves is shown, and never deletes results
             self._show_error(ex)
             self._go("results" if self.result is not None else "upload")
@@ -870,6 +908,41 @@ class App:
         finally:
             self.busy = False
             self._refresh()
+
+    def _finish(self, mode: str) -> dict | None:
+        """Everything after inference: save to the history in the chosen archive mode, write the temporary ZIP, draw the results."""
+        self.busy = True
+        self.stage_i = 4
+        if self.screen != "processing":
+            self._go("processing")
+        self._progress_render()
+        try:
+            self._phase_history(mode)
+            self._phase_persist()
+            self._phase_render()
+            self._results_view("main")
+            self._go("results")
+            return self.result
+        except Exception as ex:  # noqa: BLE001
+            self._show_error(ex)
+            self._go("results" if self.result is not None else "upload")
+            return self.result
+        finally:
+            self.busy = False
+            self._refresh()
+
+    @_safe
+    def _on_cf_save(self, mode: str) -> None:
+        ctx = self.pending
+        if ctx is None or self.result is None:
+            return
+        self.pending = None
+        self._finish(mode)
+
+    @_safe
+    def _on_mode(self, _b=None) -> None:
+        self.archive_mode = MODE_COMPACT if self.archive_mode == MODE_FULL else MODE_FULL
+        self._render_history_card()
 
     def _phase_analyze(self, source: Path | None, demo: bool, ctx: dict | None = None):
         """Phase 1: video preparation + inference + exports. On failure the unfinished run folder is removed (it must never look complete)."""
@@ -900,10 +973,10 @@ class App:
             self._show_error(ex)
             return False, None
 
-    def _phase_history(self) -> None:
+    def _phase_history(self, mode: str = MODE_COMPACT) -> None:
         """Phase 2a: copy the finished analysis into the private history (Google Drive if the person connected it, else this session). Never raises."""
         try:
-            self.history_saved = self.history.save(self.result["work"])
+            self.history_saved = self.history.save(self.result["work"], mode=mode)
             self._hist = None
             self.history_error = None
         except Exception as ex:  # noqa: BLE001
@@ -1005,6 +1078,7 @@ class App:
         name = tr(L, "hist_demo") if demo else (v.get("name") or "—")
         drive = en.store_kind == "drive"
         chips = [f'<span class="hs-chip{"" if drive else " warn"}">{icon("cloud" if drive else "clock", 14)}{e(tr(L, "hist_loc_drive" if drive else "hist_loc_session"))}</span>']
+        chips.append(f'<span class="hs-chip mute">{e(tr(L, "mode_full" if en.mode == MODE_FULL else "mode_compact"))}</span>')
         dev = (d.get("device") or {}).get("observed")
         if dev in ("gpu", "cpu"):
             chips.append(f'<span class="hs-chip{"" if dev == "gpu" else " warn"}">{icon("cpu", 14)}{"GPU" if dev == "gpu" else "CPU"}</span>')
@@ -1022,6 +1096,29 @@ class App:
         return (f'<div class="hs-entry"><div class="hs-fn" style="font-weight:650;overflow-wrap:anywhere">{icon("film", 18)} {e(name)}</div>'
                 f'<div class="hs-small">{e(tr(L, "hist_when", when=self._when(en.created)))} · {e(meta)}</div><div style="margin-top:6px">{"".join(chips)}</div></div>')
 
+    def _usage_html(self) -> str:
+        """Storage consumed by HamsterSense, measured on disk (not estimated): in Google Drive when connected, and in this session."""
+        L = self.lang
+        try:
+            u = self.history.usage()
+        except Exception as ex:  # noqa: BLE001
+            self.last_error = ex
+            return ""
+        parts = []
+        if u["drive"] is not None:
+            parts.append(tr(L, "usage_line", size=human_size(u["drive"]["bytes"]), where=tr(L, "where_drive"), n=u["drive"]["entries"]))
+        if u["local"]["entries"] or u["drive"] is None:
+            parts.append(tr(L, "usage_line", size=human_size(u["local"]["bytes"]), where=tr(L, "where_session"), n=u["local"]["entries"]))
+        return "".join(f'<div class="hs-small">{icon("cloud" if i == 0 and u["drive"] is not None else "clock", 14)} {e(t)}</div>' for i, t in enumerate(parts))
+
+    def _render_keep(self) -> None:
+        L = self.lang
+        full = self.archive_mode == MODE_FULL
+        self.keep_html.value = (f'<div class="hs-small"><b>{e(tr(L, "mode_compact"))}</b> {e(tr(L, "keep_compact"))}</div>'
+                                f'<div class="hs-small" style="margin-top:8px"><b>{e(tr(L, "mode_full"))}</b> {e(tr(L, "keep_full"))}</div>'
+                                f'<div class="hs-small" style="margin-top:8px">{e(tr(L, "keep_now", mode=tr(L, "mode_full" if full else "mode_compact")))}</div>')
+        self.mode_btn.description = tr(L, "mode_to_compact" if full else "mode_to_full")
+
     def _render_history_card(self) -> None:
         """The compact card at the top of the Upload screen: what is saved, where, and the opt-in Google Drive connection."""
         L = self.lang
@@ -1033,7 +1130,9 @@ class App:
         body = (f'<div class="hs-small" style="margin:2px 0 8px">{e(tr(L, "hist_empty"))}</div>' if not n else
                 f'<div style="margin:4px 0 8px">{self._entry_html(entries[0])}</div>')
         rec = banner("ok", e(tr(L, "hist_recovered_n", n=len(self.recovered))), "check") if self.recovered else ""
-        self.hist_head.value = f'<div class="hs-h2">{icon("clock", 20)} {e(tr(L, "hist_title"))}</div>{body}<div>{store}</div>{rec}'
+        mode_chip = f'<span class="hs-chip{"" if self.archive_mode == MODE_COMPACT else " warn"}">{e(tr(L, "mode_full" if self.archive_mode == MODE_FULL else "mode_compact"))}</span>'
+        self.hist_head.value = f'<div class="hs-h2">{icon("clock", 20)} {e(tr(L, "hist_title"))}</div>{body}<div>{store} {mode_chip}</div><div style="margin-top:6px">{self._usage_html()}</div>{rec}'
+        self._render_keep()
         self.hist_btns.layout.display = "flex" if n else "none"
         self.hist_all_btn.description = tr(L, "hist_see_all", n=n)
         self.drive_btn.layout.display = "none" if drive else "flex"
@@ -1051,10 +1150,46 @@ class App:
         store = (f'<span class="hs-chip">{icon("cloud", 14)}{e(tr(L, "store_drive"))}</span>' if drive else
                  f'<span class="hs-chip warn">{icon("clock", 14)}{e(tr(L, "store_session"))}</span>')
         self.hs_head.value = (f'<div class="hs-h1">{e(tr(L, "hist_screen"))} ({len(entries)})</div>'
-                              + (f'<div class="hs-small" style="margin-top:6px">{e(tr(L, "hist_empty"))}</div>' if not entries else "") + f'<div style="margin-top:8px">{store}</div>')
+                              + (f'<div class="hs-small" style="margin-top:6px">{e(tr(L, "hist_empty"))}</div>' if not entries else "") + f'<div style="margin-top:8px">{store}</div><div style="margin-top:6px">{self._usage_html()}</div>')
+        self._render_cleanup(len(entries))
         self.hs_list.children = [self._entry_row(en) for en in shown]
         self.hs_more.layout.display = "flex" if len(entries) > len(shown) else "none"
         self.hs_bad.value = f'<div class="hs-small">{e(tr(L, "hist_damaged", n=len(bad)))}</div>' if bad else ""
+
+    def _render_cleanup(self, n: int) -> None:
+        L = self.lang
+        self.hs_clean.box.layout.display = "flex" if n else "none"
+        self.hs_clean_html.value = f'<div class="hs-small">{e(tr(L, "clean_intro"))}</div>'
+        self.hs_keep5_btn.description = tr(L, "clean_keep5")
+        self.hs_all_btn.description = tr(L, "clean_all", n=n)
+        self.hs_keep5_btn.layout.display = "flex" if n > 5 and self.confirm_cleanup is None else "none"
+        self.hs_all_btn.layout.display = "flex" if self.confirm_cleanup is None else "none"
+        asking = self.confirm_cleanup is not None
+        self.hs_cyes.layout.display = self.hs_cno.layout.display = "flex" if asking else "none"
+        self.hs_cyes.description, self.hs_cno.description = tr(L, "hist_delete_yes"), tr(L, "hist_delete_no")
+        if asking:
+            q = tr(L, "clean_q_all", n=n) if self.confirm_cleanup == "all" else tr(L, "clean_q_keep", n=max(0, n - 5))
+            self.hs_clean_html.value += banner("warn", e(q))
+
+    def _ask_cleanup(self, what: str | None) -> None:
+        self.confirm_cleanup = what
+        self._render_cleanup(len(self._hist_data()[0]))
+
+    def _do_cleanup(self) -> None:
+        L, what = self.lang, self.confirm_cleanup
+        self.confirm_cleanup = None
+        r = self.history.cleanup(keep_latest=5 if what == "keep5" else 0)
+        for d in (self.root / "work").glob("history-*") if (self.root / "work").is_dir() else []:
+            shutil.rmtree(d, ignore_errors=True)  # local scratch copies made when entries were opened
+        if self.opened_entry is not None and r["deleted"]:
+            if not self._holds_any(self.opened_entry.id):
+                self.opened_entry, self.result, self._run = None, None, None
+        self._hist = None
+        self._render_history_screen()
+        self.hs_msg.value = banner("ok", e(tr(L, "clean_done", n=r["deleted"], size=human_size(r["freed_bytes"])))) + (banner("warn", e("; ".join(r["failed"]))) if r["failed"] else "")
+
+    def _holds_any(self, entry_id: str) -> bool:
+        return any(self._holds(st, entry_id) for st in self.history.stores)
 
     def _cb(self, fn, *a):
         def run(_b=None):
@@ -1168,6 +1303,8 @@ class App:
             run = dest / "run"
             D.load_run(run)  # fails early, and clearly, if the saved files do not form a readable run
             ann = dest / "playback" / "annotated_h264.mp4"
+            if not ann.is_file() and (run / "annotated.mp4").is_file():
+                ann = run / "annotated.mp4"
             result = {"video": None, "run_dir": run, "work": dest, "sample_path": dest / "independent_sample.json", "frames_dir": dest / "independent_frames",
                       "annotation_tool": dest / "annotation_tool.html", "original_playback": None, "annotated_playback": ann if ann.is_file() else None,
                       "warnings": [], "metadata": json.loads((run / "metadata.json").read_text()), "device": en.data.get("device")}  # fmt: skip
@@ -1311,6 +1448,19 @@ class App:
         gpu = hw.get("cuda_device") or (hw.get("nvidia_smi") or {}).get("name") or tr(self.lang, "rs_no_gpu")
         return tr(self.lang, "rs_timing", s=f"{tm['total_s']:.0f}", hw=gpu, fps=tp["inference_frames_per_s"])
 
+    def _retention_html(self) -> str:
+        """What the saved copy of this analysis keeps, and what is unavailable (never stored) as opposed to retained."""
+        L = self.lang
+        en = self.opened_entry or ((self.history_saved or {}).get("entry"))
+        if en is None:
+            return ""
+        full = en.mode == MODE_FULL
+        size = human_size(en.bytes)
+        txt = tr(L, "ret_full" if full else "ret_compact", size=size)
+        if not full and self.opened_entry is None:
+            txt += " " + tr(L, "ret_live")
+        return f'<div style="margin-top:8px">{banner("info", e(txt), "info")}</div>'
+
     def _render_results(self) -> None:
         """Draw head, representative frame, measures and the annotated video from the files on disk. Reads only; deletes nothing; callable repeatedly.
 
@@ -1327,12 +1477,15 @@ class App:
             self.res_head.value = self._guard("Summary", lambda: lite.summary_html(run, L, s.demo_mode, bool(conv and conv["converted"]), None))
             self.res_frame.value = self._guard("Representative frame", lambda: lite.frame_card_html(run, L))
             self.res_tiles.value = self._guard("Measures", lambda: lite.tiles_html(run, L) + lite.not_accuracy_html(L, self._timing_note(run)))
-            self.res_video.value = self._guard("Video", lambda: f'<div class="hs-h2" style="margin-bottom:8px">{e(tr(L, "vid_title"))}</div>' + self._video_card(self._ann_path(), "vid_title")
-                                               + f'<div class="hs-cap">{e(tr(L, "vid_legend"))}</div>')
+            if self.opened_entry is not None and not Path(self._ann_path()).is_file():  # a compact archive: the video was never kept (not "lost")
+                self.res_video.value = f'<div class="hs-h2" style="margin-bottom:8px">{e(tr(L, "vid_title"))}</div>' + banner("info", e(tr(L, "ret_video_na")))
+            else:
+                self.res_video.value = self._guard("Video", lambda: f'<div class="hs-h2" style="margin-bottom:8px">{e(tr(L, "vid_title"))}</div>' + self._video_card(self._ann_path(), "vid_title")
+                                                   + f'<div class="hs-cap">{e(tr(L, "vid_legend"))}</div>')
         else:
             self.res_head.value = f'<div class="hs-h1">{e(tr(L, "rs_ready"))}</div>' + banner("warn", e(tr(L, "render_partial")))
             self.res_frame.value = self.res_tiles.value = self.res_video.value = ""
-        self.res_device.value = f'<div style="margin-top:8px">{self._device_html((res or {}).get("device"))}</div>' if run is not None else ""
+        self.res_device.value = (f'<div style="margin-top:8px">{self._device_html((res or {}).get("device"))}</div>{self._retention_html()}') if run is not None else ""
         self.results_shown = run is not None
         self.results.children = ()
         self._update_downloads()

@@ -79,6 +79,18 @@ def select_best_frame(rows: list[dict], n_frames: int, exclude: frozenset | set 
             "caveat": "chosen by model confidence: shows the model at its most confident, not typical or correct behaviour"}  # fmt: skip
 
 
+def frame_label(session_id: str, frame_index: int, timestamp_s: float, fr_rows: list[dict], threshold: float | None, view_supported: bool) -> str:
+    """The caption drawn on an annotated frame. One definition, so a frame redrawn later (history) says exactly what the original said."""
+    n_valid = sum(1 for r in fr_rows if r["valid"])
+    n_raw = sum(1 for r in fr_rows if r["x_px"] is not None)
+    n_hi = sum(1 for r in fr_rows if r["x_px"] is not None and threshold is not None and r["confidence"] >= threshold)
+    if view_supported:
+        status = fr_rows[0]["status"] if fr_rows and n_valid == 0 else "-"
+        return f"{session_id} f={frame_index} t={timestamp_s:.3f}s valid={n_valid}/{len(fr_rows)} {status}"
+    # unsupported view: raw points are shown, never as valid, and never described as low confidence
+    return f"{session_id} f={frame_index} EXPLORATORY raw={n_raw}/{len(fr_rows)} >=thr={n_hi} (view unsupported, none valid)"
+
+
 def draw_overlay(img: np.ndarray, frame_rows: list[dict], label: str, threshold: float | None = None, names: bool = False) -> np.ndarray:
     """Raw landmark overlay. Green filled = accepted (valid). Blue filled = raw confidence at/above the threshold but NOT valid (unsupported
     view: exploratory). Hollow red = raw confidence below the threshold (or not accepted when no threshold is given). ``names`` writes landmark
@@ -139,14 +151,7 @@ def write_annotated_outputs(
                 vw.write(draw_overlay(fr.image, [], f"{session_id} f={fr.index} independent sample frame: predictions hidden"))
                 continue
             fr_rows = by_frame.get(fr.index, [])
-            n_valid = sum(1 for r in fr_rows if r["valid"])
-            n_raw = sum(1 for r in fr_rows if r["x_px"] is not None)
-            n_hi = sum(1 for r in fr_rows if r["x_px"] is not None and threshold is not None and r["confidence"] >= threshold)
-            if view_supported:
-                status = fr_rows[0]["status"] if fr_rows and n_valid == 0 else "-"
-                label = f"{session_id} f={fr.index} t={fr.timestamp_s:.3f}s valid={n_valid}/{len(fr_rows)} {status}"
-            else:  # unsupported view: raw points are shown, never as valid, and never described as low confidence
-                label = f"{session_id} f={fr.index} EXPLORATORY raw={n_raw}/{len(fr_rows)} >=thr={n_hi} (view unsupported, none valid)"
+            label = frame_label(session_id, fr.index, fr.timestamp_s, fr_rows, threshold, view_supported)
             vw.write(draw_overlay(fr.image, fr_rows, label, threshold))
             if fr.index in review:
                 cv2.imwrite(str(review_dir / f"frame_{fr.index:06d}_raw.png"), fr.image)

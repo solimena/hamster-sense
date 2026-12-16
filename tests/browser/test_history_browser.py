@@ -70,7 +70,7 @@ def test_the_start_screen_shows_where_results_are_kept_and_drive_is_opt_in(brows
         btn(page, "How is my history stored").click()
         page.wait_for_timeout(300)
         t2 = inner(page)
-        assert "Google will ask you to allow access" in t2 and "never the original" in t2 and "technically see your Drive" in t2
+        assert "Google will ask you to allow access" in t2 and "never your video" in t2 and "technically see your Drive" in t2
         assert "Google Drive connected" not in t2  # nothing was connected by looking at the explanation
         assert_fits(page, "start screen with the Drive explanation")
     finally:
@@ -110,9 +110,9 @@ def test_a_finished_analysis_is_saved_and_reopens_without_running_again(browser,
         assert not saw_processing(page)  # no inference started
         img = page.locator(".hs-app .hs-media img").first
         assert img.evaluate("i => i.complete && i.naturalWidth > 0")
-        vid = page.locator(".hs-app video").first
-        page.wait_for_timeout(600)
-        assert vid.evaluate("v => v.readyState >= 1 && v.videoWidth > 0")  # the saved annotated video plays
+        assert page.locator(".hs-app video").count() == 0  # a compact archive keeps no video, and the page says so instead of showing a broken player
+        assert "not kept in a compact archive" in t and "Compact archive" in t and "Not available: your video" in t
+        assert_fits(page, "results of a compact archive")
         btn(page, "View report").click()
         page.wait_for_selector(".hs-kv")
         assert "Report" in inner(page)
@@ -293,5 +293,59 @@ def test_new_screens_are_readable_and_fit_in_both_host_themes(browser, servers, 
         page.wait_for_selector("text=permanently")
         assert page.evaluate(JS_CONTRAST, [4.5, 3.0]) == []  # delete confirmation
         assert_fits(page, "history screen")
+    finally:
+        ctx.close()
+
+
+# ------------------------------------------------------------------ storage efficiency and data minimisation
+def test_compact_is_the_default_and_the_full_archive_asks_with_an_exact_size(browser, servers, clip):
+    ctx, page = open_app(browser, servers, 390, mode="blob")
+    try:
+        t = inner(page)
+        assert "Compact archive" in t and "HamsterSense uses" in t
+        btn(page, "What is kept").click()
+        page.wait_for_selector("text=Not kept: your video")
+        assert "Your original video is still never stored" in inner(page)
+        assert_fits(page, "what is kept")
+        btn(page, "Keep full archives instead").click()
+        page.wait_for_selector("text=Now saving: Full archive")
+        choose_answers(page)
+        pick_file(page, clip)
+        page.wait_for_selector("text=Save the full archive?")
+        t = inner(page)
+        assert "As a full archive this analysis would use" in t and "compact archive would use" in t
+        assert btn(page, "Save full archive \\(").is_visible() and btn(page, "Save compact archive \\(").is_visible()
+        assert page.get_by_role("button", name=re.compile("Cancel|Back")).count() == 0 or not page.get_by_role("button", name=re.compile("^Cancel$")).is_visible()
+        assert_fits(page, "full archive question")
+        btn(page, "Save full archive \\(").click()
+        wait_results(page)
+        assert "Full archive" in inner(page) and page.locator(".hs-app video").count() >= 1  # the full archive kept the annotated video
+    finally:
+        ctx.close()
+
+
+def test_bulk_cleanup_asks_first_and_frees_space(browser, servers, clip):
+    ctx, page = open_app(browser, servers, 390, mode="blob+list")
+    try:
+        analyse(page, clip)
+        new_analysis(page)
+        choose_answers(page)
+        pick_file(page, clip)
+        page.wait_for_selector("text=You already analysed this video")
+        btn(page, "Analyse again anyway").click()
+        wait_results(page)
+        btn(page, "Saved analyses").click()
+        page.wait_for_selector("text=Saved analyses (2)")
+        assert "HamsterSense uses" in inner(page)
+        btn(page, "Clean up storage").click()
+        btn(page, "Delete all saved analyses \\(2\\)").click()
+        page.wait_for_selector("text=Permanently delete all 2")
+        assert_fits(page, "cleanup confirmation")
+        btn(page, "Keep it").click()
+        expect(page.locator(".hs-app button", has_text=re.compile("^Open$"))).to_have_count(2, timeout=30_000)
+        btn(page, "Delete all saved analyses \\(2\\)").click()
+        btn(page, "Yes, delete").click()
+        page.wait_for_selector("text=Deleted 2")
+        assert "freed" in inner(page) and "No saved analyses yet" in inner(page)
     finally:
         ctx.close()

@@ -124,8 +124,9 @@ def test_reopening_a_saved_analysis_runs_no_inference_and_shows_the_same_results
     assert app.screen == "results" and app.opened_entry.id == en.id and Counting.calls == calls
     assert app.result["metadata"]["video"]["frame_count_decoded"] == first_frames and app.res_head.value == first_head
     assert "Nothing was analysed again" in app.downloads_info.value and "never stored" in app.downloads_info.value
-    assert app.res_frame.value and app.res_tiles.value and app.res_video.value  # frame, the four measures and the annotated video are drawn
-    assert app._ann_path().is_file()
+    assert app.res_frame.value and app.res_tiles.value and app.res_video.value  # frame, the four measures and the video area are drawn
+    assert not app._ann_path().is_file() and "not kept in a compact archive" in app.res_video.value  # compact: the video was never kept, and the page says so
+    assert "Compact archive" in app.res_device.value and "Not available: your video" in app.res_device.value
     app._on_view_report()  # the in-app report works from the saved files
     assert app.report_open and "Report" in app.report_view.value
     app._on_back()
@@ -141,7 +142,7 @@ def test_a_damaged_saved_analysis_is_reported_and_nothing_else_is_lost(tmp_path,
     app = build(tmp_path, adapter=Counting())
     analyse(app, synth_clip)
     en = app.history.list_all()[0][0]
-    (en.path / "work" / "run" / "pose.csv").write_bytes(b"x")
+    (en.path / "work" / "run" / "pose.csv.xz").write_bytes(b"x")
     app.reset()
     app._open_history()
     app.open_entry(en.id)
@@ -286,7 +287,7 @@ def test_drive_is_opt_in_and_a_refusal_keeps_everything_working(tmp_path, synth_
 
     app = build(tmp_path, adapter=Counting(), mounter=refuse)
     assert seen == [] and app.drive_btn.layout.display == "flex" and "Google will ask you to allow access" in app.drive_hint.value
-    assert "never the original" in app.drive_hint.value and "technically see your Drive" in app.drive_hint.value  # the access is stated honestly
+    assert "never your video" in app.drive_hint.value and "technically see your Drive" in app.drive_hint.value  # the access is stated honestly
     app._on_drive()
     assert len(seen) == 1 and "could not be connected" in app.drive_msg.value and "permission declined" in app.drive_msg.value and app.history.drive is None
     analyse(app, synth_clip)
@@ -481,3 +482,109 @@ def test_a_layout_whose_display_is_toggled_is_never_shared_between_widgets(tmp_p
         hidden_shared = [(x.layout.display, len(v)) for v in shared.values() for x in v[:1] if x.layout.display == "none" and len(v) > 1]
         assert hidden_shared == [], (step, hidden_shared)
         assert app.top.layout.display != "none" and app.screens[app.screen].layout.display != "none"
+
+
+# ------------------------------------------------------------------ storage efficiency and data minimisation (compact by default)
+def test_compact_is_the_default_and_the_saved_entry_has_no_media(tmp_path, synth_clip):
+    app = build(tmp_path, adapter=Counting())
+    assert app.archive_mode == "compact"
+    analyse(app, synth_clip)
+    (en,) = app.history.list_all()[0]
+    assert en.mode == "compact" and app.screen == "results"
+    stored = [p.name for p in en.path.rglob("*") if p.is_file()]
+    assert not [n for n in stored if n.endswith((".mp4", ".png", ".html", ".zip"))] and sum(n.endswith(".jpg") for n in stored) == 1
+    assert "Compact archive" in app.res_device.value and "only until Colab disconnects" in app.res_device.value  # the live video is temporary, the page says so
+    assert app._ann_path().is_file()  # right after analysis the annotated video still exists in the temporary runtime folder
+    assert not list((app.root / "history").rglob("*.zip"))  # no ZIP is ever stored
+
+
+def test_a_saved_analysis_opens_without_a_gpu_and_redraws_the_overlay(tmp_path, synth_clip):
+    app = build(tmp_path, adapter=Counting())
+    analyse(app, synth_clip)
+    root, en = app.root, app.history.list_all()[0][0]
+    shutil.rmtree(root / "work")  # a new runtime: nothing temporary survives
+    app2 = A.App(root, BUILD, Boom(), gpu=NO_GPU, history=H.History(root / "history", lambda mp: None))
+    app2.open_entry(en.id)
+    assert app2.screen == "results" and app2.opened_entry.id == en.id and not app2.render_errors
+    assert (app2.result["run_dir"] / "best_frame_overlay.png").is_file()  # regenerated from the JPEG and the pose table
+    assert app2.res_frame.value and "<img" in app2.res_frame.value
+    app2.disc_charts.toggle()
+    assert app2.disc_charts.loaded and not app2.render_errors
+
+
+def test_a_full_archive_asks_with_the_exact_size_before_saving(tmp_path, synth_clip):
+    app = build(tmp_path, adapter=Counting())
+    app._on_mode()
+    assert app.archive_mode == "full" and "Full archive" in app.hist_head.value
+    analyse(app, synth_clip)
+    assert app.screen == "confirm" and app.pending["kind"] == "save" and not app.busy
+    assert app.history.list_all() == ([], [])  # nothing is saved until the person decides
+    est = app.pending["estimate"]
+    assert est["full"] > est["compact"] and A.human_size(est["full"]) in app.cf_save_full.description and A.human_size(est["compact"]) in app.cf_save_compact.description
+    assert app.cf_save_full.layout.display == "flex" and app.cf_cancel.layout.display == "none" and app.cf_open.layout.display == "none"
+    app._on_cf_save("full")
+    assert app.screen == "results"
+    (en,) = app.history.list_all()[0]
+    assert en.mode == "full" and abs(en.bytes - est["full"]) < 2048 and "Full archive" in app.res_device.value
+    names = set(en.data["files"])
+    assert "playback/annotated_h264.mp4" in names and "run/annotated.mp4" not in names  # one annotated video, no duplicate
+    assert not any(n.endswith("clip.mp4") or "original" in n for n in names)
+    app.history.delete(en.id)
+    app.reset()
+    app.upload.value = ()
+    analyse(app, synth_clip)
+    app._on_cf_save("compact")  # choosing compact in the same dialog saves the compact archive
+    assert app.history.list_all()[0][0].mode == "compact"
+
+
+def test_a_page_closed_while_the_full_archive_question_is_open_still_recovers_the_analysis(tmp_path, synth_clip):
+    app = build(tmp_path, adapter=Counting())
+    app._on_mode()
+    analyse(app, synth_clip)
+    assert app.screen == "confirm" and app.history.list_all() == ([], [])
+    root = app.root
+    app2 = A.App(root, BUILD, Boom(), gpu=GPU, history=H.History(root / "history", lambda mp: None))
+    assert [e.mode for e in app2.history.list_all()[0]] == ["compact"] and len(app2.recovered) == 1  # the default is the minimal archive
+
+
+def test_storage_consumed_by_hamstersense_is_measured_and_shown(tmp_path, synth_clip):
+    app = build(tmp_path, adapter=Counting())
+    analyse(app, synth_clip)
+    app.reset()
+    u = app.history.usage()["local"]
+    assert u["entries"] == 1 and u["bytes"] > 0
+    assert A.human_size(u["bytes"]) in app.hist_head.value and "Colab" in app.hist_head.value
+    app._open_history()
+    assert A.human_size(u["bytes"]) in app.hs_head.value
+
+
+def test_individual_and_bulk_deletion_free_space_and_ask_first(tmp_path, synth_clip):
+    app = build(tmp_path, adapter=Counting())
+    for _ in range(3):
+        analyse(app, synth_clip)
+        if app.screen == "confirm":  # the same video again: a separate analysis is made on purpose
+            app._on_cf_again()
+        app.reset()
+        app.upload.value = ()
+    assert len(app.history.list_all()[0]) == 3
+    app._open_history()
+    assert app.hs_clean.box.layout.display == "flex" and app.hs_keep5_btn.layout.display == "none"  # keep-newest-5 only offered with more than 5
+    app._ask_cleanup("all")
+    assert "Permanently delete all 3" in app.hs_clean_html.value and app.hs_cyes.layout.display == "flex" and app.hs_all_btn.layout.display == "none"
+    assert len(app.history.list_all()[0]) == 3  # nothing happens until the person confirms
+    app._ask_cleanup(None)
+    assert app.hs_cyes.layout.display == "none" and len(app.history.list_all()[0]) == 3
+    before = app.history.usage()["local"]["bytes"]
+    app._ask_cleanup("all")
+    app._do_cleanup()
+    assert app.history.list_all() == ([], []) and app.history.usage()["local"]["entries"] == 0 < before
+    assert "Deleted 3" in app.hs_msg.value and "freed" in app.hs_msg.value
+
+
+def test_the_history_card_explains_what_is_kept_in_plain_words_in_both_languages(tmp_path):
+    app = build(tmp_path, adapter=Counting())
+    app.keep_info.toggle()
+    t = app.keep_html.value
+    assert "Compact archive" in t and "Not kept: your video, the annotated video" in t and "never stored" in t
+    app.set_language("it")
+    assert "Archivio compatto" in app.keep_html.value and "Non conserva: il tuo video" in app.keep_html.value

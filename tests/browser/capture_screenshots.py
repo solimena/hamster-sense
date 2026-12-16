@@ -116,6 +116,26 @@ def history_journey(browser, servers, label, vw, outer, out: Path, theme="light"
         assert not page.errors, page.errors
     finally:
         ctx.close()
+    ctx, page = page_for("blob+store")
+    try:
+        _btn(page, "What is kept|Cosa viene conservato").click()
+        snap(page, "11-what-is-kept")
+        _btn(page, "Keep full archives instead|Conserva archivi completi").click()
+        support.choose_answers(page)
+        support.pick_file(page, servers["clip"], pick)
+        page.wait_for_selector("text=/Save the full archive|Salvare l.archivio completo/")
+        snap(page, "12-full-archive-question")
+        _btn(page, "Save compact archive|Salva archivio compatto").click()
+        support.wait_results(page)
+        snap(page, "13-results-compact-saved")
+        _btn(page, "Saved analyses|Analisi salvate").click()
+        page.wait_for_selector("text=/Saved analyses \\(|Analisi salvate \\(/")
+        _btn(page, "Clean up storage|Pulisci lo spazio").click()
+        _btn(page, "Delete all saved|Elimina tutte").click()
+        snap(page, "14-cleanup-confirm")
+        assert not page.errors, page.errors
+    finally:
+        ctx.close()
     ctx, page = page_for("blob+nogpu+cpu")
     try:
         snap(page, "9-start-no-gpu")
@@ -157,7 +177,7 @@ def main_history(outdir: str) -> None:
     servers: dict = {"clip": clip}
     try:
         for suffix in ("", "+it"):
-            for base in ("blob+hist", "blob+nogpu+cpu", "blob+drv"):
+            for base in ("blob+hist", "blob+nogpu+cpu", "blob+drv", "blob+store"):
                 mode = base + suffix
                 nb = work / f"{mode}.ipynb"
                 support.write_notebook(nb, work / f"root-{mode}", mode, clip)

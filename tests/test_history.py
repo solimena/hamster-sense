@@ -40,10 +40,11 @@ def fake_drive(tmp_path, calls=None):
 
 def test_an_entry_is_complete_hashed_and_never_contains_the_original_video(tmp_path, work):
     st = H.HistoryStore(tmp_path / "s", "local")
-    en = st.add(work)
+    en = st.add(work, mode="full")
     assert H.ENTRY_ID_RE.match(en.id) and [e.id for e in st.list()[0]] == [en.id]
     files = en.data["files"]
-    assert {"run/pose.csv", "run/metadata.json", "run/annotated.mp4", "playback/annotated_h264.mp4", "independent_sample.json"} <= set(files)
+    assert {"run/pose.csv.xz", "run/metadata.json.xz", "playback/annotated_h264.mp4", "independent_sample.json.xz", "representative.jpg"} <= set(files)
+    assert "run/annotated.mp4" not in files  # one annotated video only: the playable copy, never both
     for rel, rec in files.items():
         assert H.sha256_file(en.path / "work" / rel) == rec["sha256"] and (en.path / "work" / rel).stat().st_size == rec["bytes"]
     assert not any(k.startswith(("input/", "playback/original")) or k.endswith("demo_clip.mp4") for k in files)
@@ -53,15 +54,15 @@ def test_an_entry_is_complete_hashed_and_never_contains_the_original_video(tmp_p
 
 def test_an_interrupted_save_leaves_no_visible_entry(tmp_path, work, monkeypatch):
     st = H.HistoryStore(tmp_path / "s", "local")
-    real, n = shutil.copy2, {"i": 0}
+    real, n = H._put, {"i": 0}
 
-    def flaky(src, dst, **k):
+    def flaky(*a, **k):
         n["i"] += 1
-        if n["i"] == 5:
+        if n["i"] == 4:
             raise OSError("simulated: the connection to Drive dropped")
-        return real(src, dst, **k)
+        return real(*a, **k)
 
-    monkeypatch.setattr(shutil, "copy2", flaky)
+    monkeypatch.setattr(H, "_put", flaky)
     with pytest.raises(OSError):
         st.add(work)
     assert st.list() == ([], [])
@@ -79,11 +80,11 @@ def test_restore_verifies_every_file_and_reports_damage(tmp_path, work):
     en = st.add(work)
     out = st.restore(en, tmp_path / "back")
     assert (out / "run" / "pose.csv").read_bytes() == (work / "run" / "pose.csv").read_bytes()
-    (en.path / "work" / "run" / "pose.csv").write_bytes(b"corrupted")
+    (en.path / "work" / "run" / "pose.csv.xz").write_bytes(b"corrupted")
     with pytest.raises(H.HistoryError, match="damaged"):
         st.restore(en, tmp_path / "back2")
     assert not (tmp_path / "back2").exists()  # a damaged restore leaves nothing that could be mistaken for a result
-    (en.path / "work" / "run" / "metadata.json").unlink()
+    (en.path / "work" / "run" / "metadata.json.xz").unlink()
     with pytest.raises(H.HistoryError):
         st.restore(en, tmp_path / "back3")
 
@@ -245,3 +246,112 @@ def test_the_entry_file_states_the_limits_and_makes_no_health_or_validation_clai
     for banned in ("healthy", "pain score", "diagnos", "normal behaviour"):
         assert banned not in text
     assert en.data["scientific_validation_claimed"] is False
+
+
+# ------------------------------------------------------------------------------------------------------------ storage modes (compact by default)
+def test_compact_is_the_default_and_keeps_only_data_provenance_and_one_jpeg(tmp_path, work):
+    en = H.HistoryStore(tmp_path / "s", "local").add(work)
+    assert en.mode == "compact" and en.data["archive"]["mode"] == "compact"
+    names = set(en.data["files"])
+    assert names == {f"run/{n}.xz" for n in H.COMPACT_RUN_FILES if (work / "run" / n).is_file()} | {"representative.jpg"}
+    stored = sorted(p.relative_to(en.path).as_posix() for p in en.path.rglob("*") if p.is_file())
+    assert not any(x.endswith((".mp4", ".png", ".html", ".zip", ".pt", ".pth", ".h5", ".log")) for x in stored)
+    assert not any("review_frames" in x or "independent" in x or "annotation" in x for x in stored)
+    assert sum(x.endswith(".jpg") for x in stored) == 1
+    a = en.data["archive"]
+    assert "original_video" in a["not_kept"] and "annotated_video" in a["not_kept"] and "complete_logs" in a["not_kept"] and "generated_html_reports" in a["not_kept"]
+    assert {"pose_coordinates", "confidence", "quality", "provenance", "source_sha256", "representative_frame"} <= set(a["kept"])
+    assert en.data["original_video_stored"] is False
+
+
+def test_coordinate_data_round_trips_byte_for_byte_and_a_wrong_hash_is_detected(tmp_path, work):
+    st = H.HistoryStore(tmp_path / "s", "local")
+    en = st.add(work)
+    out = st.restore(en, tmp_path / "back")
+    for n in H.COMPACT_RUN_FILES:
+        if (work / "run" / n).is_file():
+            assert (out / "run" / n).read_bytes() == (work / "run" / n).read_bytes(), n  # lossless
+    rec = en.data["files"]["run/pose.csv.xz"]
+    assert rec["codec"] == "xz" and rec["bytes"] < rec["raw_bytes"] and rec["raw_sha256"]
+    data = json.loads((en.path / "entry.json").read_text())
+    data["files"]["run/pose.csv.xz"]["raw_sha256"] = "0" * 64
+    (en.path / "entry.json").write_text(json.dumps(data))
+    with pytest.raises(H.HistoryError, match="original data"):
+        st.restore(st.get(en.id), tmp_path / "back2")
+
+
+def test_overlays_are_redrawn_from_the_jpeg_and_the_pose_table_without_a_model(tmp_path, work):
+    import cv2
+
+    st = H.HistoryStore(tmp_path / "s", "local")
+    en = st.add(work)
+    out = st.restore(en, tmp_path / "back")
+    assert not (en.path / "work" / "run" / "best_frame_overlay.png").exists() and (out / "run" / "best_frame_overlay.png").is_file()
+    redrawn, original = cv2.imread(str(out / "run" / "best_frame_overlay.png")), cv2.imread(str(work / "run" / "best_frame_overlay.png"))
+    assert redrawn.shape == original.shape
+    assert float(abs(redrawn.astype(int) - original.astype(int)).mean()) < 6.0  # JPEG-level differences only
+    assert en.data["archive"]["representative_frame"]["lossy"] is True
+
+
+def test_full_archive_adds_media_and_the_estimate_is_the_exact_size(tmp_path, work):
+    est = H.estimate_archive(work)
+    assert est["full"] > est["compact"] and est["extra_for_full"] == est["full"] - est["compact"]
+    st = H.HistoryStore(tmp_path / "s", "local")
+    c, f = st.add(work, mode="compact"), st.add(work, mode="full")
+    assert f.mode == "full" and f.bytes > c.bytes
+    assert abs(c.bytes - est["compact"]) < 2048 and abs(f.bytes - est["full"]) < 2048  # estimate measured the same payload
+    names = set(f.data["files"])
+    assert "playback/annotated_h264.mp4" in names and any(n.startswith("run/review_frames/") for n in names) and "independent_sample.json.xz" in names
+    assert not any(k.endswith("demo_clip.mp4") for k in names) and f.data["original_video_stored"] is False
+    out = st.restore(f, tmp_path / "back")
+    assert (out / "playback" / "annotated_h264.mp4").is_file() and (out / "independent_sample.json").is_file()
+    assert not any(n.startswith("annotation_tool") for n in names) and (out / "annotation_tool.html").is_file()  # not stored twice: rebuilt from the frames
+
+
+def test_usage_and_bulk_cleanup(tmp_path, work):
+    h = H.History(tmp_path / "local")
+    for i in range(3):
+        h.save(work, {"finished_utc": f"2026-01-0{i + 1}T00:00:00+00:00"})  # three different analyses (the listing shows one analysis once)
+        time.sleep(1.05)  # entry ids carry the second
+    u = h.usage()
+    assert u["drive"] is None and u["local"]["entries"] == 3 and u["local"]["bytes"] > 0
+    assert u["local"]["bytes"] >= sum(e.bytes for e in h.list_all()[0]) - 3 * 8192
+    ids = [e.id for e in h.list_all()[0]]
+    r = h.cleanup(keep_latest=1)
+    assert r["deleted"] == 2 and r["kept"] == 1 and r["freed_bytes"] > 0 and [e.id for e in h.list_all()[0]] == ids[:1]
+    assert h.cleanup(keep_latest=0)["deleted"] == 1 and h.list_all() == ([], [])
+
+
+def test_permanent_storage_receives_only_entries_never_temporary_artifacts(tmp_path, work):
+    h, mount = fake_drive(tmp_path)
+    h.connect_drive()
+    (tmp_path / "rt" / "results").mkdir(parents=True)
+    (tmp_path / "rt" / "results" / "hamstersense_x.zip").write_bytes(b"PK")  # a runtime ZIP is temporary
+    h.save(work)
+    files = [p.relative_to(mount).as_posix() for p in mount.rglob("*") if p.is_file()]
+    assert files and all(f.startswith("MyDrive/HamsterSense/history/entries/") or f == "MyDrive/HamsterSense/README.txt" for f in files)
+    assert not any(f.endswith((".zip", ".html", ".mp4", ".png")) for f in files)
+
+
+def test_an_entry_from_the_first_schema_still_opens(tmp_path, work):
+    st = H.HistoryStore(tmp_path / "s", "local")
+    en = st.add(work, mode="full")
+    data = json.loads((en.path / "entry.json").read_text())
+    data["schema"] = "hamstersense.history_entry/1"
+    data.pop("archive")
+    (en.path / "entry.json").write_text(json.dumps(data))
+    assert st.get(en.id).mode == "full" and st.list()[0]
+
+
+def test_the_representative_jpeg_stays_within_its_size_budget_and_records_the_quality_used(tmp_path, work):
+    import cv2
+    import numpy as np
+
+    noisy = np.random.default_rng(0).integers(0, 255, (1280, 720, 3), dtype=np.uint8)  # worst case for JPEG
+    cv2.imwrite(str(work / "run" / "best_frame_raw.png"), noisy)
+    en = H.HistoryStore(tmp_path / "s", "local").add(work)
+    rep = en.data["archive"]["representative_frame"]
+    size = en.data["files"]["representative.jpg"]["bytes"]
+    assert rep["jpeg_quality"] in H.JPEG_QUALITIES and rep["lossy"] is True
+    assert size <= H.JPEG_BUDGET_BYTES or rep["jpeg_quality"] == H.JPEG_QUALITIES[-1]  # lowered until it fits, never silently over budget
+    assert rep["jpeg_quality"] < H.JPEG_QUALITIES[0]  # this much noise cannot fit at the first quality
