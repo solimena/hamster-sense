@@ -129,7 +129,7 @@ def test_non_demo_flow_with_stubbed_upload_and_adapter(monkeypatch, tmp_path, sy
     code = [form] + code[1:]
     from hamstersense import colab as c
 
-    monkeypatch.setattr(c, "_make_adapter", lambda s, gpu: __import__("hamstersense.pose.synthetic", fromlist=["x"]).SyntheticAdapter())
+    monkeypatch.setattr(c, "_make_adapter", lambda s, gpu, allow_cpu=False: __import__("hamstersense.pose.synthetic", fromlist=["x"]).SyntheticAdapter())
     # check-upstream is a signature inspection of the real package: not available here, so cell 3 is exercised up to it
     code[2] = code[2].replace("    from hamstersense.pose.dlc import check_upstream_api   # signature inspection only: not a runtime test\n    print(json.dumps(check_upstream_api(), indent=2))\n", "    pass\n")
     ns = {"TEST_ROOT": tmp_path}
@@ -164,7 +164,7 @@ def test_failed_analysis_stops_and_leaves_no_stale_outputs(monkeypatch, tmp_path
     ns["VIDEO"] = tmp_path / "bad.mp4"
     ns["SETTINGS"] = ns["colab"].Settings(camera_view="top_down_fixed", session_id="demo-2", demo_mode=False,
                                           hosted_processing_ack=True, weights_authorization="academic-noncommercial")
-    ns["colab"]._make_adapter = lambda s, gpu: __import__("hamstersense.pose.synthetic", fromlist=["x"]).SyntheticAdapter()
+    ns["colab"]._make_adapter = lambda s, gpu, allow_cpu=False: __import__("hamstersense.pose.synthetic", fromlist=["x"]).SyntheticAdapter()
     from hamstersense.io.video import VideoError
 
     with pytest.raises(VideoError):

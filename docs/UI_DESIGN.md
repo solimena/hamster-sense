@@ -32,3 +32,10 @@ No health, pain, activity or normality claims; the four measures are never merge
 
 ## Not verified
 iOS Safari and Colab's real widget frame (tests use headless Chrome through Voila); automatic language detection through `eval_js` in a real Colab session; `files.download` from a button in Colab/iOS; behaviour with large phone videos.
+
+## Round 8: history, confirmation and Drive (same design system)
+- **Two more mutually exclusive screens** join Upload / Processing / Results: **Confirm** (a duplicate video, or no GPU: one clear decision, buttons full width, 44 px+) and **History** (one card per saved analysis: name, date, size, where it is kept, the device that ran it, the declared view, whether the view is supported; buttons *Open / ZIP / Delete*; delete needs a second tap).
+- **A compact card at the top of Upload** (not a list) keeps the main action near the top on a phone: storage status chip, the latest analysis and **Open**, **Saved analyses (n)**, and the Drive button with its explanation one tap away.
+- Warm colours stay semantic: amber only for *kept only until Colab disconnects*, *No GPU*, *device not confirmed*, *unsupported view*.
+- New line icons (`trash`, `clock`, `cloud`, `cpu`) in the existing icon set.
+- A regression found while building this: ipywidgets `Layout` objects are widgets; giving a toggled-`display` widget a Layout shared with other widgets hid the whole app. A test now forbids sharing a Layout whose `display` is `none`.

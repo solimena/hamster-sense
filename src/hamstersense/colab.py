@@ -34,6 +34,10 @@ class SettingsError(ValueError):
     """Raised with a plain-language message that tells the user which form field to change."""
 
 
+class CpuNotConfirmed(SettingsError):
+    """The real model was asked to run without a GPU and the person has not confirmed slow CPU inference. Nothing was started."""
+
+
 @dataclass(frozen=True)
 class Settings:
     camera_view: str = "unknown"
@@ -150,18 +154,90 @@ def prepare_workspace(root: Path, session_id: str) -> Path:
     return work
 
 
-def _make_adapter(s: Settings, gpu: dict):
+def _make_adapter(s: Settings, gpu: dict, allow_cpu: bool = False):
+    """The real model only runs on the GPU unless the person explicitly confirmed CPU inference: there is no silent CPU fallback."""
     if s.demo_mode:
         from hamstersense.pose.synthetic import SyntheticAdapter
 
         return SyntheticAdapter()
+    if not gpu["cuda_available"] and not allow_cpu:
+        raise CpuNotConfirmed("No GPU is available and slow CPU analysis was not confirmed, so nothing was started. Choose a GPU runtime, or confirm that you accept slow CPU analysis.")
     from hamstersense.pose.dlc import DLCSuperAnimalTopViewMouse
 
     return DLCSuperAnimalTopViewMouse(device="cuda" if gpu["cuda_available"] else "cpu", weights_authorization=s.weights_authorization)
 
 
+def model_identity(s: Settings, gpu: dict, adapter=None) -> dict:
+    """Model id / adapter / revision as the pipeline will record them, WITHOUT loading weights (used to tell analyses apart before one starts)."""
+    if adapter is None:
+        if s.demo_mode:
+            from hamstersense.pose.synthetic import SyntheticAdapter
+
+            adapter = SyntheticAdapter()
+        else:
+            from hamstersense.pose.dlc import DLCSuperAnimalTopViewMouse
+
+            adapter = DLCSuperAnimalTopViewMouse(device="cuda" if gpu.get("cuda_available") else "cpu", weights_authorization=s.weights_authorization)
+    i = adapter.info()
+    return {"model_id": i.model_id, "adapter": i.adapter, "revision": i.revision or "unrecorded", "is_scientific_inference": bool(i.is_scientific_inference),
+            "device": (i.details or {}).get("device")}  # fmt: skip
+
+
+class DeviceProbe:
+    """Measures whether CUDA memory was actually used while inference ran (what really happened, not what was requested). Needs torch in-process."""
+
+    def __init__(self, torch_module=None):
+        self._torch = torch_module
+        self.available = False
+
+    def _t(self):
+        if self._torch is not None:
+            return self._torch
+        try:
+            import torch  # noqa: PLC0415
+
+            return torch
+        except Exception:  # noqa: BLE001
+            return None
+
+    def start(self) -> None:
+        t = self._t()
+        try:
+            if t is not None and t.cuda.is_available():
+                t.cuda.reset_peak_memory_stats()
+            self.available = t is not None
+        except Exception:  # noqa: BLE001
+            self.available = False
+
+    def stop(self) -> int | None:
+        t = self._t()
+        if t is None or not self.available:
+            return None
+        try:
+            return int(t.cuda.max_memory_allocated()) if t.cuda.is_available() else 0
+        except Exception:  # noqa: BLE001
+            return None
+
+
+def device_report(gpu: dict, scientific: bool, requested: str | None, peak_cuda_bytes: int | None, cpu_confirmed: bool) -> dict:
+    """What the inference actually ran on. ``observed`` is 'gpu' only if CUDA memory use was measured; never inferred from availability alone."""
+    rep = {"gpu_available_at_start": bool(gpu.get("cuda_available")), "gpu_name": gpu.get("gpu"), "requested": requested, "peak_cuda_bytes": peak_cuda_bytes,
+           "cpu_confirmed_by_user": bool(cpu_confirmed and scientific)}  # fmt: skip
+    if not scientific:
+        rep.update(observed="not_applicable", basis="no pose model was used (synthetic stand-in or demo)")
+    elif peak_cuda_bytes is None:
+        rep.update(observed="unknown", basis="CUDA memory use could not be measured in this runtime (torch not available to the notebook process)")
+    elif peak_cuda_bytes > 0:
+        rep.update(observed="gpu", basis="CUDA memory was allocated by this process during inference")
+    elif requested == "cpu":
+        rep.update(observed="cpu", basis="CPU was requested and no CUDA memory was used")
+    else:
+        rep.update(observed="unknown", basis="the GPU was available but no CUDA memory use was observed during inference; the run may have used the CPU")
+    return rep
+
+
 def analyze(video: Path | None, work: Path, s: Settings, provenance: dict, progress: Callable[[str, float], None] | None = None,
-            adapter=None, input_conversion: dict | None = None) -> dict:  # fmt: skip
+            adapter=None, input_conversion: dict | None = None, allow_cpu: bool = False, device_probe: "DeviceProbe | None" = None) -> dict:  # fmt: skip
     """Full analysis for one clip. Order matters: the independent sample is declared and its raw frames exported BEFORE inference.
 
     `adapter` is for tests; normal use builds it from the settings. Returns paths and flags for the dashboard.
@@ -196,7 +272,8 @@ def analyze(video: Path | None, work: Path, s: Settings, provenance: dict, progr
     tool_path = build_annotation_tool(frames_dir, work / "annotation_tool.html")
 
     gpu = provenance.get("gpu") or gpu_status()
-    adapter = adapter or _make_adapter(s, gpu)
+    adapter = adapter or _make_adapter(s, gpu, allow_cpu)
+    probe = device_probe or DeviceProbe()
     run_dir = work / "run"
     shutil.rmtree(run_dir, ignore_errors=True)
     t0 = time.time()
@@ -204,13 +281,17 @@ def analyze(video: Path | None, work: Path, s: Settings, provenance: dict, progr
     def prog(stage: str, frac: float) -> None:
         say(stage, 0.06 + 0.84 * max(0.0, min(1.0, frac)))
 
+    probe.start()
     meta = run_pipeline(video, run_dir, adapter, camera_view=s.camera_view, session_id=s.session_id,
                         confidence_threshold=s.confidence_threshold, review_frames_n=s.review_frames,
                         independent_sample=sample_path, progress=prog)  # fmt: skip
+    peak = probe.stop()
     for f in ("pose.csv", "metadata.json", "quality_summary.json", "quality_frames.csv", "annotated.mp4"):
         if not (run_dir / f).is_file() or (run_dir / f).stat().st_mtime < t0 - 1:
             raise FileNotFoundError(f"{f} is missing or stale after the run")
     provenance = dict(provenance)
+    ai = adapter.info()
+    provenance["device"] = device_report(gpu, bool(ai.is_scientific_inference), (ai.details or {}).get("device"), peak, allow_cpu and not gpu.get("cuda_available"))
     if input_conversion is not None:  # coordinate provenance: analysis frame <-> the user's original file
         conv = {k: (str(v) if isinstance(v, Path) else v) for k, v in input_conversion.items()}
         provenance["input_conversion"] = conv
@@ -229,7 +310,7 @@ def analyze(video: Path | None, work: Path, s: Settings, provenance: dict, progr
     say("playback", 1.0)
     return {"video": video, "run_dir": run_dir, "work": work, "sample_path": sample_path, "frames_dir": frames_dir,
             "annotation_tool": tool_path, "original_playback": orig_play, "annotated_playback": ann_play,
-            "warnings": warnings, "metadata": meta}  # fmt: skip
+            "warnings": warnings, "metadata": meta, "device": provenance["device"]}  # fmt: skip
 
 
 def make_report(run_dir: Path, work: Path, s: Settings, evaluation_path: Path | None = None) -> Path:

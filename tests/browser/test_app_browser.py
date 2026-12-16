@@ -294,7 +294,7 @@ def test_processing_screen_shows_filename_real_stages_and_no_invented_numbers(br
         text = inner(page)
         assert "phone.mp4" in text and "Analysing your video" in text
         assert page.locator(".hs-stages li").count() == 5 and re.search(r"Step \d of 5", text)
-        for stage in ("Preparing your video", "Checking every frame", "Finding landmarks", "Saving results and drawing the video", "Packing your results"):
+        for stage in ("Preparing your video", "Checking every frame", "Finding landmarks", "Saving results and drawing the video", "Saving to your history"):
             assert stage in text
         assert page.locator(".hs-ind[role=progressbar]").is_visible() and page.locator(".hs-stages li.now").count() == 1
         assert "%" not in text and not re.search(r"\b(ETA|remaining|left|minutes?|seconds?)\b", text, re.I) and "Traceback" not in text and "frame-level" not in text

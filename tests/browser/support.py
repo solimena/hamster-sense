@@ -18,7 +18,9 @@ def kernel_cell(root: Path, mode: str = "blob", clip: Path | None = None) -> str
 
     ``mode`` is "+"-joined tokens: blob (standard ipywidgets picker is primary) | native-ok | native-fail | native-cancel (a fake of Colab's native picker),
     slow (the stand-in model waits 6 s so the Processing screen can be looked at), it (the language detector answers 'it-IT'),
-    fail-once (the representative frame and the report fail the first time they are drawn, after a successful analysis), dl (real browser downloads).
+    fail-once (the representative frame and the report fail the first time they are drawn, after a successful analysis), dl (real browser downloads),
+    nogpu (the runtime reports no GPU), drive-fail (Google refuses the Drive permission), shared-root (the same runtime folder across page loads: a kernel restart
+    where /content survives). Every page load otherwise gets its own runtime folder and session history; the fake Drive folder is shared by all loads.
     """
     t = set(mode.split("+"))
     patch = ""
@@ -34,15 +36,26 @@ def kernel_cell(root: Path, mode: str = "blob", clip: Path | None = None) -> str
     use_native = any(k.startswith("native") for k in t)
     delay = 6.0 if "slow" in t else 0.0
     lang = "language_detector=lambda: 'it-IT'," if "it" in t else ""
+    gpu = "NOGPU" if "nogpu" in t else "GPU"
+    mounter = "_refuse" if "drive-fail" in t else "(lambda mp: None)"
     return (
-        "import sys\n"
+        "import sys, uuid, pathlib\n"
         f"sys.path[:0] = [{str(REPO / 'src')!r}, {str(REPO / 'tests')!r}, {str(REPO / 'tests' / 'browser')!r}]\n"
         "from stand_in import VisualAdapter\n"
         "from hamstersense import app as A\n"
+        "from hamstersense.history import History\n"
+        "GPU = {'cuda_available': True, 'gpu': 'Test GPU', 'torch_error': None, 'guidance': ''}\n"
+        "NOGPU = {'cuda_available': False, 'gpu': None, 'torch_error': None, 'guidance': ''}\n"
+        "def _refuse(mp):\n    raise RuntimeError('simulated: Google did not give permission')\n"
+        f"_base = pathlib.Path({str(root)!r})\n"
+        # every page load is a fresh runtime (own root and own session history); the fake Google Drive folder is shared, like the real one would be
+        f"_root = _base if {'shared-root' in t!r} else _base / uuid.uuid4().hex[:8]\n"
+        "(_base / 'gdrive' / 'MyDrive').mkdir(parents=True, exist_ok=True)\n"
+        f"_hist = History(_root / 'history', {mounter}, drive_mount_point=str(_base / 'gdrive'))\n"
         + patch +
         "def _boom():\n    raise RuntimeError('simulated: the Colab file chooser is not available')\n"
-        f"APP = A.launch(root={str(root)!r}, repo_ref='test', commit='c'*40, expected_commit='c'*40, adapter_factory=lambda s, g: VisualAdapter({delay}),\n"
-        f"               native_uploader={native}, use_native_upload={use_native}, {lang})\n"
+        f"APP = A.launch(root=_root, repo_ref='test', commit='c'*40, expected_commit='c'*40, adapter_factory=lambda s, g: VisualAdapter({delay}),\n"
+        f"               native_uploader={native}, use_native_upload={use_native}, {lang} gpu={gpu}, history=_hist)\n"
     )
 
 

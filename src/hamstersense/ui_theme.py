@@ -41,6 +41,10 @@ ICONS = {
     "terminal": "M4 5h16v14H4zM8 10l3 2-3 2M13 15h4",
     "paw": "M12 5a7 7 0 100 14 7 7 0 000-14zM6.6 8.6a2.3 2.3 0 11-1-3.1M17.4 8.6a2.3 2.3 0 101-3.1M9.5 11v.01M14.5 11v.01M10.3 14.6q1.7 1.1 3.4 0",
     "folder": "M3 7a1 1 0 011-1h5l2 2h8a1 1 0 011 1v9a1 1 0 01-1 1H4a1 1 0 01-1-1z",
+    "trash": "M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6",
+    "clock": "M12 3a9 9 0 100 18 9 9 0 000-18zM12 7v5l3 2",
+    "cloud": "M7 18a4 4 0 01-.5-8 5.5 5.5 0 0110.6 1.5A3.3 3.3 0 0117 18z",
+    "cpu": "M8 8h8v8H8zM4 10h2M4 14h2M18 10h2M18 14h2M10 4v2M14 4v2M10 18v2M14 18v2",
 }
 
 
@@ -174,6 +178,7 @@ _BASE = """
 .hs-ind::after{content:"";position:absolute;top:0;bottom:0;left:-40%;width:40%;background:var(--pri);border-radius:999px;animation:hs-slide 1.5s ease-in-out infinite}
 @keyframes hs-slide{0%{left:-40%}100%{left:100%}}@keyframes hs-spin{to{transform:rotate(360deg)}}
 @media (prefers-reduced-motion:reduce){.hs-ind::after{animation:none;left:0;width:100%;opacity:.5}.hs-stages li.now .hs-dot{animation:none}}
+.hs-entry{min-width:0}.hs-entry svg{vertical-align:-3px;color:var(--pri)}
 .hs-file{display:flex;gap:10px;align-items:flex-start;background:var(--sec);border-radius:14px;padding:10px 12px}
 .hs-file svg{flex:0 0 auto;color:var(--pri);margin-top:2px}.hs-file .hs-fn{font-weight:650;overflow-wrap:anywhere;min-width:0}
 /* ---- media + charts + report */

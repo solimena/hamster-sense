@@ -24,6 +24,7 @@ from hamstersense.pose.synthetic import SyntheticAdapter  # noqa: E402
 
 needs_ff = pytest.mark.skipif(not have_ffmpeg() or not shutil.which("ffprobe"), reason="ffmpeg/ffprobe missing: phone-video flow NOT TESTED")
 NO_GPU = {"cuda_available": False, "gpu": None, "torch_error": None, "guidance": "x"}
+GPU = {"cuda_available": True, "gpu": "Test GPU", "torch_error": None, "guidance": ""}  # default for tests that analyse: no GPU would (rightly) ask for confirmation first
 
 
 class _BlobAdapter:
@@ -48,7 +49,7 @@ class _BlobAdapter:
 
 def make_app(tmp_path, adapter=None, **kw):
     return A.App(tmp_path / "root", {"repo_ref": "refs/pull/3/head", "commit": "c" * 40, "expected_commit": "c" * 40},
-                 (lambda s, g: adapter) if adapter is not None else None, gpu=kw.get("gpu", NO_GPU))  # fmt: skip
+                 (lambda s, g: adapter) if adapter is not None else None, gpu=kw.get("gpu", GPU))  # fmt: skip
 
 
 def consent(app, view="top_down_fixed"):
@@ -75,7 +76,7 @@ def test_initial_screen_is_minimal_and_nothing_is_assumed(tmp_path):
 
     import ipywidgets as w
 
-    app = make_app(tmp_path)
+    app = make_app(tmp_path, gpu=NO_GPU)
     assert app.screen == "upload" and app.root_widget.children[1] is app.screens["upload"]
     assert app.view.value == "" and app.hosted.value is False and app.auth.value == ""  # camera view and consents are never pre-filled
     assert app.upload.disabled and not app.advanced.opened  # upload locked; Advanced collapsed
@@ -142,7 +143,7 @@ def test_screens_replace_each_other_and_are_never_stacked(tmp_path):
         app._go(name)
         kids = app.root_widget.children
         assert len(kids) == 2 and kids[0] is app.top and kids[1] is app.screens[name]  # the bar + exactly one screen
-    assert len({id(app.screens[k]) for k in app.screens}) == 3
+    assert len({id(app.screens[k]) for k in app.screens}) == 5  # upload, processing, results, confirm, history
     assert not set(map(id, walk(app.screens["upload"]))) & set(map(id, walk(app.screens["processing"])))
     assert id(app.progress) not in {id(x) for x in walk(app.screens["upload"])} | {id(x) for x in walk(app.screens["results"])}
 
@@ -207,7 +208,7 @@ def test_processing_screen_shows_filename_real_stages_and_no_invented_numbers(tm
 
     joined = " ".join(h for _, h in shots)
     assert "phone.mp4" in joined and "Analysing your video" in joined
-    for stage in ("Preparing your video", "Checking every frame", "Finding landmarks", "Saving results and drawing the video", "Packing your results"):
+    for stage in ("Preparing your video", "Checking every frame", "Finding landmarks", "Saving results and drawing the video", "Saving to your history"):
         assert stage in joined
     assert not re.search(r"\d+\s*%", re.sub(r"style=\"[^\"]*\"", "", joined))  # no percentage anywhere
     for fake in ("remaining", "ETA", "minutes left", "seconds left", "Traceback", "run_pipeline", "exporting_independent_frames", "declaring_sample", "inference_log"):
@@ -335,6 +336,8 @@ def test_a_second_run_replaces_the_first_and_never_shows_stale_files(tmp_path, s
     consent(app)  # the new analysis starts from empty answers
     app.adv_review.value = 10
     pick(app, synth_clip)
+    assert app.screen == "confirm"  # the same video again: the saved result is offered first
+    app._on_cf_again()
     assert app.result is not None and not (app.result["run_dir"] / "stale_marker.txt").exists()
 
 
@@ -374,12 +377,13 @@ def test_zip_is_saved_at_once_and_the_full_report_file_is_on_demand(tmp_path, sy
     consent(app)
     app.adv_zip_video.value = True  # the Advanced checkbox applies to the next analysis, whose ZIP is written right after inference
     pick(app, synth_clip)
+    app._on_cf_again()  # same video as before: analyse again anyway
     assert any(n.startswith("original_video/") for n in zipfile.ZipFile(app.persisted["zip"]).namelist())
 
 
 def test_download_buttons_hand_the_right_files_to_the_downloader(tmp_path):
     got = []
-    app = A.App(tmp_path / "root", {"repo_ref": "t", "commit": "c" * 40, "expected_commit": "c" * 40}, None, gpu=NO_GPU, downloader=lambda p: got.append(Path(p)) or "colab")
+    app = A.App(tmp_path / "root", {"repo_ref": "t", "commit": "c" * 40, "expected_commit": "c" * 40}, None, gpu=GPU, downloader=lambda p: got.append(Path(p)) or "colab")
     app.run_demo()
     app.zip_btn.click()
     app.ann_btn.click()
@@ -445,18 +449,18 @@ def test_report_failure_leaves_results_and_downloads_intact(tmp_path, monkeypatc
 
 # ------------------------------------------------------------------ language
 def test_language_is_detected_automatically_and_can_be_overridden(tmp_path):
-    it = A.App(tmp_path / "a", None, None, gpu=NO_GPU, language_detector=lambda: "it-IT")
+    it = A.App(tmp_path / "a", None, None, gpu=GPU, language_detector=lambda: "it-IT")
     assert it.lang == "it" and it.lang_source == "detector" and "Analizza un video" in it.up_head.value
-    en = A.App(tmp_path / "b", None, None, gpu=NO_GPU, language_detector=lambda: "de-CH")
+    en = A.App(tmp_path / "b", None, None, gpu=GPU, language_detector=lambda: "de-CH")
     assert en.lang == "en"  # anything that is not Italian falls back to English
-    none = A.App(tmp_path / "c", None, None, gpu=NO_GPU, language_detector=lambda: None)
+    none = A.App(tmp_path / "c", None, None, gpu=GPU, language_detector=lambda: None)
     assert none.lang == "en" and none.lang_source == "default"
 
     def boom():
         raise RuntimeError("no browser")
 
-    assert A.App(tmp_path / "d", None, None, gpu=NO_GPU, language_detector=boom).lang == "en"  # a failing detector never breaks the app
-    assert A.App(tmp_path / "e", None, None, gpu=NO_GPU, language="it", language_detector=lambda: "en").lang == "it"  # explicit wins
+    assert A.App(tmp_path / "d", None, None, gpu=GPU, language_detector=boom).lang == "en"  # a failing detector never breaks the app
+    assert A.App(tmp_path / "e", None, None, gpu=GPU, language="it", language_detector=lambda: "en").lang == "it"  # explicit wins
     it.lang_en.click()  # manual override
     assert it.lang == "en" and "Analyse a video" in it.up_head.value and "hs-on" in it.lang_en._dom_classes and "hs-on" not in it.lang_it._dom_classes
     it.lang_it.click()
@@ -496,7 +500,7 @@ def test_every_interface_string_exists_in_both_languages_with_matching_placehold
 
 
 def test_italian_errors_are_in_italian(tmp_path):
-    app = A.App(tmp_path / "root", None, None, gpu=NO_GPU, language="it")
+    app = A.App(tmp_path / "root", None, None, gpu=GPU, language="it")
     bad = tmp_path / "bad.mp4"
     bad.write_bytes(b"junk" * 100)
     consent(app)
@@ -587,7 +591,7 @@ def test_missing_file_path_is_reported(tmp_path):
 
 
 def _native_app(tmp_path, uploader):
-    return A.App(tmp_path / "root", {"repo_ref": "t", "commit": "c" * 40, "expected_commit": "c" * 40}, lambda s, g: _BlobAdapter(), gpu=NO_GPU,
+    return A.App(tmp_path / "root", {"repo_ref": "t", "commit": "c" * 40, "expected_commit": "c" * 40}, lambda s, g: _BlobAdapter(), gpu=GPU,
                  native_uploader=uploader, use_native_upload=True)  # fmt: skip
 
 

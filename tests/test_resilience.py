@@ -10,7 +10,7 @@ import zipfile
 from pathlib import Path
 
 import pytest
-from test_app import NO_GPU, _BlobAdapter, consent, make_app, pick  # noqa: F401
+from test_app import GPU, NO_GPU, _BlobAdapter, consent, make_app, pick  # noqa: F401
 
 pytest.importorskip("ipywidgets")
 pytest.importorskip("plotly")
@@ -146,6 +146,7 @@ def test_a_new_analysis_never_deletes_an_earlier_zip(tmp_path, synth_clip):
     assert first.is_file()  # resetting the screen deletes no files
     consent(app)
     pick(app, synth_clip)
+    app._on_cf_again()  # same video again: analyse anyway
     second = Path(app.persisted["zip"])
     assert first.is_file() and second.is_file() and first != second
 

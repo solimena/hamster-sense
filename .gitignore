@@ -35,3 +35,4 @@ independent_frames/
 .env
 .env.*
 .DS_Store
+/history/

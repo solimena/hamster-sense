@@ -1,4 +1,5 @@
-"""Capture the visual-acceptance screenshots of the three app states (Upload, Processing, Results) plus the report view, sections and errors.
+"""Capture the visual-acceptance screenshots of the three app states (Upload, Processing, Results) plus the report view, sections and errors;
+with the argument ``history`` the round-8 screens (saved analyses, duplicate and CPU confirmation, Drive recovery).
 
 Run:  python tests/browser/capture_screenshots.py OUTDIR
 Real headless Chrome renders the real app through a local Voilà server (127.0.0.1 only, nothing is exposed or uploaded). The model is the synthetic
@@ -64,6 +65,118 @@ def error_state(browser, server, label, vw, outer, out: Path):
         ctx.close()
 
 
+def _btn(page, pattern):
+    import re
+
+    return page.get_by_role("button", name=re.compile(pattern)).first
+
+
+def history_journey(browser, servers, label, vw, outer, out: Path, theme="light", it=False):
+    """Round 8: the history card, duplicate and CPU confirmations, the saved-analyses list, delete confirmation and recovery through a (fake) Drive."""
+    tag = f"history-{label}-{theme}" + ("-it" if it else "")
+    sfx = "+it" if it else ""
+    pick = r"Choose a video|Scegli un video"
+    h = 3600 if vw < 700 else 2600
+
+    def page_for(mode):
+        ctx, pg = support.open_page(browser, servers[mode + sfx].url, vw, theme, height=h)
+        support.constrain(pg, outer)
+        return ctx, pg
+
+    def snap(pg, name):
+        pg.wait_for_timeout(300)
+        pg.locator(".hs-app").screenshot(path=str(out / f"{tag}_{name}.png"))
+
+    ctx, page = page_for("blob+hist")
+    try:
+        snap(page, "1-start-empty")
+        _btn(page, "How is my history stored|Come viene salvata").click()
+        snap(page, "2-start-drive-explained")
+        support.choose_answers(page)
+        support.pick_file(page, servers["clip"], pick)
+        support.wait_results(page)
+        snap(page, "3-results-saved")
+        _btn(page, "New analysis|Nuova analisi").click()
+        page.wait_for_selector(".hs-app .hs-drop")
+        snap(page, "4-start-with-saved")
+        support.choose_answers(page)
+        support.pick_file(page, servers["clip"], pick)
+        page.wait_for_selector("text=/already analysed|Hai già analizzato/")
+        snap(page, "5-confirm-duplicate")
+        _btn(page, "Open the saved result|Apri il risultato salvato").click()
+        page.wait_for_selector(".hs-app .hs-tiles")
+        page.wait_for_timeout(600)
+        snap(page, "6-results-from-history")
+        _btn(page, "Saved analyses|Analisi salvate").click()
+        page.wait_for_selector("text=/Saved analyses \\(|Analisi salvate \\(/")
+        snap(page, "7-history-list")
+        page.locator(".hs-app button", has_text=__import__("re").compile("^(Delete|Elimina)$")).first.click()
+        page.wait_for_selector("text=/permanently|definitivo/")
+        snap(page, "8-delete-confirm")
+        assert not page.errors, page.errors
+    finally:
+        ctx.close()
+    ctx, page = page_for("blob+nogpu+cpu")
+    try:
+        snap(page, "9-start-no-gpu")
+        support.choose_answers(page)
+        support.pick_file(page, servers["clip"], pick)
+        page.wait_for_selector("text=/No GPU: this will be slow|Nessuna GPU: sarà lento/")
+        snap(page, "10-confirm-cpu")
+        assert not page.errors, page.errors
+    finally:
+        ctx.close()
+    ctx, page = page_for("blob+drv")
+    try:
+        _btn(page, "Save history to my Google Drive|Salva la cronologia sul mio Google Drive").click()
+        page.wait_for_selector("text=/Google Drive connected|Google Drive collegato/")
+        support.choose_answers(page)
+        support.pick_file(page, servers["clip"], pick)
+        support.wait_results(page)
+    finally:
+        ctx.close()
+    ctx, page = page_for("blob+drv")  # a new page load = a new runtime; only the fake Drive remains
+    try:
+        snap(page, "11-start-new-runtime")
+        _btn(page, "Save history to my Google Drive|Salva la cronologia sul mio Google Drive").click()
+        page.wait_for_selector("text=phone.mp4")
+        snap(page, "12-drive-restored")
+        assert not page.errors, page.errors
+    finally:
+        ctx.close()
+
+
+def main_history(outdir: str) -> None:
+    if not CHROME:
+        sys.exit("no Chrome/Chromium found")
+    out = Path(outdir)
+    out.mkdir(parents=True, exist_ok=True)
+    work = out / "_work"
+    work.mkdir(exist_ok=True)
+    clip = make_phone_clip(work / "phone.mp4", n=60)
+    servers: dict = {"clip": clip}
+    try:
+        for suffix in ("", "+it"):
+            for base in ("blob+hist", "blob+nogpu+cpu", "blob+drv"):
+                mode = base + suffix
+                nb = work / f"{mode}.ipynb"
+                support.write_notebook(nb, work / f"root-{mode}", mode, clip)
+                servers[mode] = support.Voila(nb, work / f"{mode}.log")
+        with sync_playwright() as p:
+            browser = p.chromium.launch(executable_path=CHROME, headless=True, args=["--no-sandbox"])
+            for label, vw, outer in SPECS:
+                history_journey(browser, servers, label, vw, outer, out)
+            history_journey(browser, servers, "mobile-390", 390, None, out, theme="dark")
+            history_journey(browser, servers, "mobile-390", 390, None, out, it=True)
+            browser.close()
+    finally:
+        for k, v in servers.items():
+            if k != "clip":
+                v.stop()
+        shutil.rmtree(work, ignore_errors=True)
+    print(f"wrote {len(list(out.glob('history-*.png')))} history screenshots to {out}")
+
+
 def main(outdir: str) -> None:
     if not CHROME:
         sys.exit("no Chrome/Chromium found")
@@ -95,4 +208,6 @@ def main(outdir: str) -> None:
 
 
 if __name__ == "__main__":
-    main(sys.argv[1] if len(sys.argv) > 1 else "screenshots")
+    # python capture_screenshots.py OUTDIR            -> the Upload/Processing/Results/report/error set (round 7)
+    # python capture_screenshots.py OUTDIR history    -> history, duplicate/CPU confirmation, Drive recovery (round 8)
+    (main_history if sys.argv[2:3] == ["history"] else main)(sys.argv[1] if len(sys.argv) > 1 else "screenshots")

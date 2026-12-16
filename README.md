@@ -17,6 +17,8 @@ See `docs/` (specification, architecture, validation, roadmap, dependencies, pil
 ## Quickstart: Google Colab (primary interface)
 [Open in Colab](https://colab.research.google.com/github/solimena/hamster-sense/blob/feat/hs-001-pose-poc/notebooks/01_pose_poc.ipynb) (development branch) and press **▶** on the single cell. Answer how the video was filmed, confirm the upload and the model licence, choose a video: processing starts by itself and the results appear in the same place. No code, no shell commands, no settings (those are in a collapsed *Advanced* section).
 Your video is processed in **Google's hosted Colab runtime**. Phone videos are turned upright and converted automatically, with the mapping back to your original file recorded. "Try a demo" runs everything on a synthetic clip with no upload and no model.
+Finished analyses are saved in a private history (your own Google Drive, if you opt in, or the Colab session) and can be reopened, exported or deleted without re-running the model: `docs/HISTORY.md`.
+
 Annotation and accuracy evaluation are a separate expert workflow (`notebooks/02_expert_annotation_validation.ipynb`). **The Colab workflow, GPU path and real model have not been run yet** (see `docs/COLAB.md`, `docs/TESTING.md`).
 
 ## HS-001 (v0.1): pose-estimation proof of concept
