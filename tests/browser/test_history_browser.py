@@ -262,7 +262,8 @@ def test_history_and_confirmation_screens_are_available_in_italian(browser, serv
         wait_results(page)
         btn(page, "Analisi salvate").click()
         page.wait_for_selector("text=Analisi salvate (1)")
-        assert btn(page, "^Apri$").is_visible() and btn(page, "^Elimina$").is_visible()
+        expect(btn(page, "^Apri$")).to_be_visible()  # wait for the list to be drawn (a slower runner drew it after the heading in CI)
+        expect(btn(page, "^Elimina$")).to_be_visible()
         assert_fits(page, "history screen (it)")
     finally:
         ctx.close()
