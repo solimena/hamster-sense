@@ -1,0 +1,12 @@
+# Exact versions used for the CI test run (CPU only, no model stack).
+numpy==2.5.3
+opencv-python-headless==5.0.0.93
+pytest==9.1.1
+pandas==3.0.5  # only for the DeepLabCut result-format fixture test
+plotly==7.2.0  # dashboard and report tests
+ipywidgets==8.1.9  # dashboard widget tests
+ipython==9.19.1
+# real-browser UI tests (tests/browser): Voila serves the app from a real kernel, Playwright drives the system Chrome (no browser download)
+ipykernel==7.4.0
+voila==0.5.13
+playwright==1.66.0

@@ -1,0 +1,36 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "hamstersense"
+version = "0.1.0.dev0"
+description = "Research prototype: video-based pose estimation experiment for pet hamster observation (not a diagnostic tool)."
+readme = "README.md"
+requires-python = ">=3.10"
+license = "Apache-2.0"  # HamsterSense source code ONLY; third-party model weights have their own licenses
+license-files = ["LICENSE"]
+dependencies = [
+    "numpy>=1.26",
+    "opencv-python-headless>=4.8",
+]
+
+[project.optional-dependencies]
+# Heavy, optional, never installed in CI. Pinned to the release whose API was verified.
+dlc = ["deeplabcut==3.0.3"]
+notebook = ["plotly>=5.18", "ipywidgets>=7.7", "ipython"]  # preinstalled in Colab; used by the dashboard and HTML report
+dev = ["pytest>=8", "pandas>=2.2", "plotly>=5.18", "ipywidgets>=7.7", "ipython", "ipykernel", "voila", "playwright"]  # last three: real-browser UI tests (tests/browser)
+
+[project.scripts]
+hamstersense = "hamstersense.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+hamstersense = ["annotate/*.html", "evaluation/*.html"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+markers = ["real_inference: needs a user-provided clip and the optional DeepLabCut stack; never run in CI"]

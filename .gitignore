@@ -12,6 +12,13 @@ dist/
 /data/
 /outputs/
 /artifacts/
+/work/
+/reports/
+/uploads/
+*.zip
+hamstersense_report_*.html
+annotation_tool*.html
+independent_frames/
 /models/
 *.mp4
 *.mov
@@ -28,3 +35,4 @@ dist/
 .env
 .env.*
 .DS_Store
+/history/
