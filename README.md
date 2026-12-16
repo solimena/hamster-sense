@@ -38,7 +38,7 @@ Only Python 3.13 with those pins has been tested.
 python -m hamstersense synthetic-demo --out /tmp/hs-demo
 
 # Real zero-shot inference (optional stack; downloads weights; see licenses). Local clip, nothing is uploaded by this tool.
-pip install -e ".[dlc]"                       # deeplabcut==3.0.3 (LGPL-3.0-or-later)
+pip install -e ".[dlc]"                       # deeplabcut==3.0.3 (LGPL-3.0-or-later); the Colab app installs this itself, only when a new analysis starts
 python -m hamstersense check-upstream          # verify the installed API
 python -m hamstersense run --video clip.mp4 --out outputs/clip1 \
     --adapter dlc-superanimal-topviewmouse --camera-view top_down_fixed

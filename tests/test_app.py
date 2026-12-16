@@ -24,6 +24,23 @@ from hamstersense.pose.synthetic import SyntheticAdapter  # noqa: E402
 
 needs_ff = pytest.mark.skipif(not have_ffmpeg() or not shutil.which("ffprobe"), reason="ffmpeg/ffprobe missing: phone-video flow NOT TESTED")
 NO_GPU = {"cuda_available": False, "gpu": None, "torch_error": None, "guidance": "x"}
+class FakeEngine:
+    """Stands in for hamstersense.engine.Engine: records calls, never installs or imports anything."""
+
+    def __init__(self, cuda=True, fail=None, log=None):
+        self.cuda, self.fail, self.log = cuda, fail, log if log is not None else []
+
+    def ensure(self):
+        self.log.append("ensure")
+        if self.fail:
+            raise self.fail
+        return {"installed_now": False, "version": "3.0.3"}
+
+    def verify_gpu(self, gpu):
+        self.log.append("verify")
+        return {**gpu, "cuda_available": self.cuda, "gpu": "Test GPU" if self.cuda else None, "source": "torch"}
+
+
 GPU = {"cuda_available": True, "gpu": "Test GPU", "torch_error": None, "guidance": ""}  # default for tests that analyse: no GPU would (rightly) ask for confirmation first
 
 
@@ -49,7 +66,7 @@ class _BlobAdapter:
 
 def make_app(tmp_path, adapter=None, **kw):
     return A.App(tmp_path / "root", {"repo_ref": "refs/pull/3/head", "commit": "c" * 40, "expected_commit": "c" * 40},
-                 (lambda s, g: adapter) if adapter is not None else None, gpu=kw.get("gpu", GPU))  # fmt: skip
+                 (lambda s, g: adapter) if adapter is not None else None, gpu=kw.get("gpu", GPU), engine=kw.get("engine"))  # fmt: skip
 
 
 def consent(app, view="top_down_fixed"):
@@ -312,7 +329,7 @@ def test_real_model_missing_gives_plain_message_not_a_crash(tmp_path, synth_clip
 
     if importlib.util.find_spec("deeplabcut"):
         pytest.skip("deeplabcut installed here: this test covers the not-installed case")
-    app = make_app(tmp_path)  # default factory -> real adapter
+    app = make_app(tmp_path, engine=FakeEngine())  # default factory -> real adapter (the engine step is faked; the model library really is absent)
     consent(app)
     pick(app, synth_clip)
     assert app.result is None and "pose model could not be started" in app.error.value and "Nothing was analysed" in app.error.value
@@ -500,7 +517,7 @@ def test_every_interface_string_exists_in_both_languages_with_matching_placehold
 
 
 def test_italian_errors_are_in_italian(tmp_path):
-    app = A.App(tmp_path / "root", None, None, gpu=GPU, language="it")
+    app = A.App(tmp_path / "root", None, None, gpu=GPU, language="it", engine=FakeEngine())
     bad = tmp_path / "bad.mp4"
     bad.write_bytes(b"junk" * 100)
     consent(app)

@@ -6,6 +6,12 @@ from hamstersense.pose.synthetic import SyntheticSpec, write_synthetic_video
 
 
 @pytest.fixture(autouse=True)
+def _no_package_installs(monkeypatch):
+    """No test may install the analysis engine (DeepLabCut) or anything else: the installer refuses unless a test replaces it explicitly."""
+    monkeypatch.setenv("HAMSTERSENSE_DISABLE_ENGINE_INSTALL", "1")
+
+
+@pytest.fixture(autouse=True)
 def _no_network(monkeypatch, request):
     """CI tests must never touch the network (except the opt-in real-inference smoke test)."""
     if request.node.get_closest_marker("real_inference"):

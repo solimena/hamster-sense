@@ -42,7 +42,7 @@ def test_error_messages_are_plain_language_and_keep_technical_detail():
 
 def test_gpu_status_never_raises_and_gives_guidance():
     g = colab.gpu_status()
-    assert set(g) == {"cuda_available", "gpu", "torch_error", "guidance"} and isinstance(g["cuda_available"], bool)
+    assert set(g) == {"cuda_available", "gpu", "torch_error", "guidance", "source"} and isinstance(g["cuda_available"], bool)
     if not g["cuda_available"]:
         assert "T4 GPU" in g["guidance"] and "Demo mode" in g["guidance"]
 

@@ -23,6 +23,7 @@ from typing import Callable
 from hamstersense import colab
 from hamstersense.dashboard import data as D
 from hamstersense.dashboard import lite
+from hamstersense.engine import Engine, EngineError
 from hamstersense.history import MODE_COMPACT, MODE_FULL, Entry, History, HistoryError, estimate_archive, fingerprint_diff, fingerprint_id, make_fingerprint
 from hamstersense.i18n import AUTH_KEYS, LANGS, VIEW_KEYS, detect_language, e, tr
 from hamstersense.media import _sha256, normalize_video
@@ -183,13 +184,15 @@ class App:
     def __init__(self, root: Path | str | None = None, build_info: dict | None = None, adapter_factory: Callable | None = None, gpu: dict | None = None,
                  native_uploader: Callable | None = None, use_native_upload: bool | None = None, language: str | None = None,
                  language_detector: Callable | None = None, downloader: Callable | None = None, history: History | None = None,
-                 drive_mounter: Callable | None = None, recover: bool = True):
+                 drive_mounter: Callable | None = None, recover: bool = True, engine=None):
         import ipywidgets as w
 
         self.w = w
         self.root = Path(root) if root else Path.cwd()
         self.build = build_info or {"repo_ref": "", "commit": "unknown", "expected_commit": ""}
         self.adapter_factory = adapter_factory
+        self.engine = engine or Engine()  # the heavy inference engine: installed and loaded only when a NEW real analysis starts (never for history, reports or exports)
+        self.engine_note = False
         self.gpu = gpu if gpu is not None else colab.gpu_status()
         self.native_uploader = native_uploader or _colab_upload
         self.use_native = colab.in_colab() if use_native_upload is None else use_native_upload
@@ -736,7 +739,7 @@ class App:
                                f'<div class="hs-file" style="margin-top:10px">{icon("film", 22)}<div class="hs-fn"><span class="hs-small" style="display:block">{e(tr(L, "pr_file"))}</span>{e(name)}</div></div>'
                                f'<div style="margin-top:12px;font-weight:650">{e(tr(L, "pr_stage_count", i=self.stage_i + 1, n=len(STAGES)))}</div>'
                                f'<div class="hs-ind" role="progressbar" aria-label="{e(tr(L, "pr_title"))}"></div>'
-                               f'<ul class="hs-stages">{"".join(items)}</ul><div class="hs-small" style="margin-top:6px">{e(tr(L, "pr_note"))}</div></div>')
+                               f'<ul class="hs-stages">{"".join(items)}</ul><div class="hs-small" style="margin-top:6px">{e(tr(L, "pr_engine" if self.engine_note else "pr_note"))}</div></div>')
 
     def _set_progress(self, stage: str, _frac: float) -> None:
         i = stage_index(stage)
@@ -853,7 +856,7 @@ class App:
     @_safe
     def _on_cf_cpu(self, _b=None) -> None:
         if self.pending is not None:
-            self.pending["cpu_ok"] = True
+            self.pending["cpu_ok"] = self.pending["cpu_confirmed"] = True
             self._gate(self.pending)
 
     @_safe
@@ -887,6 +890,9 @@ class App:
         self._go("processing")
         self._progress_render()
         try:
+            if not demo and self.adapter_factory is None:  # a real analysis: only now is the heavy engine needed
+                if not self._prepare_engine(ctx):
+                    return None
             conv, _s = self._phase_analyze(source, demo, ctx)
             if conv is False:  # analysis failed and was reported on the Upload screen
                 self._go("upload")
@@ -908,6 +914,28 @@ class App:
         finally:
             self.busy = False
             self._refresh()
+
+    def _prepare_engine(self, ctx: dict) -> bool:
+        """Install (first time only) and load the engine, then confirm the GPU with PyTorch. False = the analysis did not start (error shown, or the
+        slow-CPU confirmation is waiting)."""
+        L = self.lang
+        self.engine_note = True
+        self._progress_render()
+        try:
+            self.engine.ensure()
+            self.gpu = self.engine.verify_gpu(self.gpu)
+        except Exception as ex:  # noqa: BLE001
+            self.engine_note = False
+            self._show_error(ex, tr(L, "err_engine", why=str(ex)) if isinstance(ex, EngineError) else None)
+            self._go("upload")
+            return False
+        self.engine_note = False
+        if not self.gpu["cuda_available"] and not ctx.get("cpu_confirmed"):  # the start-screen indicator said GPU (or the person never saw a CPU question): ask now
+            ctx["cpu_ok"] = False
+            self.busy = False
+            self._show_confirm(ctx, "cpu")
+            return False
+        return True
 
     def _finish(self, mode: str) -> dict | None:
         """Everything after inference: save to the history in the chosen archive mode, write the temporary ZIP, draw the results."""

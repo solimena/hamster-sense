@@ -86,19 +86,29 @@ def in_colab() -> bool:
 
 
 def gpu_status() -> dict:
-    """GPU availability with guidance. Never raises; torch may be absent."""
-    try:
-        import torch
+    """GPU availability for the start screen, WITHOUT importing PyTorch (so launching stays light and works before any engine is installed).
 
-        ok = bool(torch.cuda.is_available())
-        name = torch.cuda.get_device_name(0) if ok else None
-        err = None
+    Source order: PyTorch if it was already imported by something else in this process, else ``nvidia-smi``. ``engine.verify_gpu`` re-checks with PyTorch
+    right before a real analysis. Never raises.
+    """
+    ok, name, err, source = False, None, None, "none"
+    try:
+        torch = sys.modules.get("torch")
+        if torch is not None:
+            ok = bool(torch.cuda.is_available())
+            name = torch.cuda.get_device_name(0) if ok else None
+            source = "torch"
+        else:
+            from hamstersense.runtime_info import _nvidia_smi
+
+            smi = _nvidia_smi()
+            ok, name, source = bool(smi), (smi or {}).get("name"), "nvidia-smi" if smi else "none"
     except Exception as e:  # noqa: BLE001 - report, do not crash the notebook
         ok, name, err = False, None, repr(e)
     guidance = ("GPU available." if ok else
                 "No GPU detected. In Colab choose Runtime > Change runtime type > T4 GPU, then Runtime > Run all again. "
                 "The model can run on CPU, but expect it to be much slower. Demo mode does not need a GPU.")
-    return {"cuda_available": ok, "gpu": name, "torch_error": err, "guidance": guidance}
+    return {"cuda_available": ok, "gpu": name, "torch_error": err, "guidance": guidance, "source": source}
 
 
 def package_versions() -> dict:
@@ -186,13 +196,16 @@ def model_identity(s: Settings, gpu: dict, adapter=None) -> dict:
 class DeviceProbe:
     """Measures whether CUDA memory was actually used while inference ran (what really happened, not what was requested). Needs torch in-process."""
 
-    def __init__(self, torch_module=None):
+    def __init__(self, torch_module=None, allow_import: bool = True):
         self._torch = torch_module
+        self.allow_import = allow_import
         self.available = False
 
     def _t(self):
         if self._torch is not None:
             return self._torch
+        if not self.allow_import:
+            return None
         try:
             import torch  # noqa: PLC0415
 
@@ -273,7 +286,7 @@ def analyze(video: Path | None, work: Path, s: Settings, provenance: dict, progr
 
     gpu = provenance.get("gpu") or gpu_status()
     adapter = adapter or _make_adapter(s, gpu, allow_cpu)
-    probe = device_probe or DeviceProbe()
+    probe = device_probe or DeviceProbe(allow_import=bool(adapter.info().is_scientific_inference))  # a stand-in or demo run never loads PyTorch
     run_dir = work / "run"
     shutil.rmtree(run_dir, ignore_errors=True)
     t0 = time.time()

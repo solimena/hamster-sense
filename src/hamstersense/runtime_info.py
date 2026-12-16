@@ -6,6 +6,7 @@ import os
 import platform
 import shutil
 import subprocess
+import sys
 
 
 def _meminfo_gb() -> float | None:
@@ -34,12 +35,14 @@ def _nvidia_smi() -> dict | None:
 
 
 def hardware_info(device_requested: str | None = None) -> dict:
-    """What the analysis ran on. ``torch`` is only imported if it is already installed (no import cost/side effects otherwise)."""
+    """What the analysis ran on. ``torch`` is only READ if the process already loaded it (a real analysis always has); it is never imported here, so a
+    demo or stand-in run, a report or an export never pays for it."""
     info: dict = {"device_requested": device_requested, "platform": platform.platform(), "cpu_count": os.cpu_count(), "ram_gb": _meminfo_gb(),
                   "nvidia_smi": _nvidia_smi(), "torch": None, "cuda_available": None, "cuda_device": None}  # fmt: skip
     try:
-        import torch  # noqa: PLC0415
-
+        torch = sys.modules.get("torch")
+        if torch is None:
+            raise ImportError("torch is not loaded in this process")
         info["torch"] = torch.__version__
         info["cuda_available"] = bool(torch.cuda.is_available())
         info["cuda_version"] = getattr(torch.version, "cuda", None)

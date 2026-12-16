@@ -47,6 +47,9 @@ class Scientific(Counting):
 class Probe:
     peak = 0
 
+    def __init__(self, *a, **k):
+        pass
+
     def start(self):
         pass
 

@@ -121,7 +121,7 @@ def test_launch_cell_dry_run_builds_the_app_with_provenance(monkeypatch, tmp_pat
     assert app is not None and app.build == {"repo_ref": "refs/pull/3/head", "commit": sha, "expected_commit": sha}
     flat = [" ".join(c) for c in calls]
     assert any("fetch --depth 1 origin " + sha in c for c in flat) and any("checkout --force " + sha in c for c in flat)
-    assert any("pip install -q -e" in c and "[dlc,notebook]" in c for c in flat)
+    assert any("pip install -q -e" in c and "[notebook]" in c and "dlc" not in c for c in flat)  # the launch install is light; DeepLabCut comes later, on demand
     assert any("Setting things up" in str(x) for x in shown)  # the user sees what is happening while it installs
     app.run_demo()  # then the demo works end to end
     assert app.result is not None and app.results_shown and app.error.value == ""
