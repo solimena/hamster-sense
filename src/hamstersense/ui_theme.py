@@ -205,7 +205,9 @@ _BASE = """
 .hs-app code{background:#EEF1EC;padding:0 4px;border-radius:4px;overflow-wrap:anywhere}
 """
 
-CSS = "<style>" + _BASE + _mask_css() + "</style>"
+from hamstersense.home_css import HOME_CSS  # noqa: E402
+
+CSS = "<style>" + _BASE + HOME_CSS + _mask_css() + "</style>"
 
 
 # ------------------------------------------------------------------ small HTML builders (all escape their text arguments)

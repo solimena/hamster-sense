@@ -40,3 +40,11 @@ iOS Safari and Colab's real widget frame (tests use headless Chrome through Voil
 - New line icons (`trash`, `clock`, `cloud`, `cpu`) in the existing icon set.
 - A regression found while building this: ipywidgets `Layout` objects are widgets; giving a toggled-`display` widget a Layout shared with other widgets hid the whole app. A test now forbids sharing a Layout whose `display` is `none`.
 - **Storage controls reuse the same patterns:** a *What is kept?* disclosure under the history card (compact vs full, one toggle button), a chip showing the active archive mode, one plain line with the storage used, a decision screen for the full archive (two full-width buttons showing exact sizes, no cancel: the finished analysis simply waits), and a *Clean up storage* disclosure on the history screen with the same two-step *Yes, delete / Keep it* confirmation as a single delete.
+
+## Round 10: consumer home dashboard (same design system)
+Order on the home screen: profile card with the zoomed clean photograph; overall light (symbol + words + coverage "based on N of 10 areas"); at most three
+key observations (RED first, then YELLOW, otherwise what to do next); primary action "Daily check-in"; "Add weight"; ten area rows (name, light, source tag);
+Diary; collapsed sections (weight and baseline, veterinary guidance, how to record a video, expert section, how the lights work). Lights are never colour-only:
+each has a symbol (check / alert / info), words, and a border style (grey is dashed). Touch targets and contrast are asserted in `tests/browser/test_consumer_browser.py`
+at 320, 390 and 430 px. The "ten seconds" goal is approximated by a unit test that caps the visible words of the first block; it has **not** been timed with users.
+The photograph shows no landmark names or technical caption; the landmark overlay is an expert disclosure.

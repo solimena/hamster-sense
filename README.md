@@ -4,6 +4,17 @@ Open-source research prototype for non-invasive video-based monitoring of pet ha
 
 **Status:** pre-alpha (v0.1 work in progress); not a diagnostic tool; **no scientific validation is claimed** (real inference and independent annotation results are pending). No clinical claims, automated pain scores or reassurance of health. Seek veterinary care for concerning symptoms regardless of software output.
 
+## Product objective
+HamsterSense is meant to help owners monitor the health, physical condition and behaviour of a pet hamster, notice potential anomalies early and get
+actionable observations. The app opens on a **home dashboard**: the animal's profile and photograph, an overall traffic light, ten health areas, at most
+three key observations with actions, a private diary (check-ins, weights, notes), a personal weight baseline and veterinary guidance with sources.
+
+* Lights come from **what the owner reports**, using rules built from cited veterinary sources (not reviewed by a veterinarian). Automatic video
+  indicators are unvalidated and stay **grey**; a model's confidence is never read as health. There is no health score and no diagnosis.
+* The video pose analysis (DeepLabCut, SuperAnimal-TopViewMouse, trained on **laboratory mice**) is kept as an *experimental baseline* in the expert section.
+  See `docs/MODEL_SURVEY.md` (hamster suitability, licences, alternatives) and `docs/HAMSTER_LANDMARKS.md` (proposed hamster landmark schema).
+* Not verified: real iPhone use, real Google Drive, real model inference, veterinary review. See `docs/TESTING.md`.
+
 ## Goals
 - Offline analysis of ordinary smartphone video, initially in Google Colab.
 - Evaluate scientific pose estimation models on a dwarf hamster before interpreting derived measurements.

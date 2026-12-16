@@ -80,3 +80,10 @@ A test checks that `REVIEWED_COMMIT` is a full SHA, an ancestor of the notebook'
 - *The video could not be used:* upload one MP4/MOV; re-export from your phone if conversion fails.
 - *Nothing happens after choosing a video:* wait for the "Selected ..." message; the Processing screen replaces the Upload screen when the video has arrived (large files can take minutes on mobile data). If it does not, open *Other ways to add a video*, or trim the clip.
 - *Playback unavailable:* ffmpeg/libx264 missing; the analysis and downloads still work.
+
+## Round 10: the app now opens on the home dashboard
+The launch cell opens the **home** screen (profile, lights, diary). "Analyse a video" and "Saved analyses" moved into the **Expert section** on the home screen;
+the Home button in the top bar returns from any screen. Every new screen starts at its top (a small script; verified in headless Chrome through Voilà only, not in
+Colab's output frame or on an iPhone). Library output from the engine install, model load and inference is written to `technical.log` in the runtime and is
+shown only in the expert section. Profiles and the diary are stored privately: in the session, or in `MyDrive/HamsterSense/animals` after the same Drive opt-in
+as the history. Notebook install line is unchanged (`.[notebook]`; the heavy engine is still installed lazily).

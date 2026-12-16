@@ -18,3 +18,24 @@ Session metadata: schema_version, session_id, source_sha256, camera_view, dimens
 Start with one DeepLabCut zero-shot candidate and a synthetic adapter; consider SLEAP/fine-tuning only after evaluating transfer. Separate optional ML dependencies from core. Use OpenCV/FFmpeg-compatible decoding with timestamp provenance, NumPy/SciPy for numerical operations, Pandas if useful. Keypoint-MoSeq is a later research candidate, not a classifier with preassigned behavioural labels.
 
 Colab notebook clones the reviewed repository, sets up tested environment, accepts private video upload, runs inference, exports downloadable artifacts. Avoid uploading to external inference APIs. Local execution is preferred for privacy later. No hardware required initially.
+
+## Round 10: layered product architecture
+
+```
+consumer app (app.py screens, consumer.py, home.py, home_css.py)           owner-facing: profile, home, check-in, diary, guidance, expert section
+   |                         |
+animal profile + history     health-observation domain (health/domains, rules)   lights from owner data only; automated -> GREY
+(animals.py, history.py)         |
+private persistence          veterinary knowledge (health/knowledge)             cited, NOT clinically reviewed, independent of any model
+(session | Drive opt-in)
+   |
+computer vision / behavioural analysis (pose/*, pipeline, engine.py, engines.py)  replaceable engines; experimental baseline = mouse model
+   |
+scientific validation (validation/*, docs/VALIDATION.md)                          gates a domain leaving GREY
+```
+
+Rules enforced by tests: nothing under `health/` imports a pose/engine/pipeline/model module or reads a confidence value; `engines.py` lists no validated
+domain; an automated observation can only be GREY; the consumer layer never writes outside `animals/` and `history/` (Drive: `MyDrive/HamsterSense/animals`
+and `.../history`). Engines implement `pose.protocol`; adding a hamster-specific engine means a new adapter plus a registry entry and a validation record,
+never a change to the rules. Third-party output during install, load and inference is redirected to `technical.log` (`techlog.quiet`), shown only in the
+expert section. The landmark schema is in `HAMSTER_LANDMARKS.md`; model selection in `MODEL_SURVEY.md`.

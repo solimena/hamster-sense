@@ -24,6 +24,7 @@ from hamstersense import colab
 from hamstersense.dashboard import data as D
 from hamstersense.dashboard import lite
 from hamstersense.engine import Engine, EngineError
+from hamstersense.techlog import quiet
 from hamstersense.history import MODE_COMPACT, MODE_FULL, Entry, History, HistoryError, estimate_archive, fingerprint_diff, fingerprint_id, make_fingerprint
 from hamstersense.i18n import AUTH_KEYS, LANGS, VIEW_KEYS, detect_language, e, tr
 from hamstersense.media import _sha256, normalize_video
@@ -184,7 +185,7 @@ class App:
     def __init__(self, root: Path | str | None = None, build_info: dict | None = None, adapter_factory: Callable | None = None, gpu: dict | None = None,
                  native_uploader: Callable | None = None, use_native_upload: bool | None = None, language: str | None = None,
                  language_detector: Callable | None = None, downloader: Callable | None = None, history: History | None = None,
-                 drive_mounter: Callable | None = None, recover: bool = True, engine=None):
+                 drive_mounter: Callable | None = None, recover: bool = True, engine=None, start: str = "upload"):
         import ipywidgets as w
 
         self.w = w
@@ -231,8 +232,10 @@ class App:
                 self.recovered = self.history.recover_runs(self.root)
             except Exception:  # noqa: BLE001 - recovery is a convenience; it must never stop the app from starting
                 self.recovered = []
+        from hamstersense.consumer import Consumer
+        self.consumer = Consumer(self)
         self._texts()
-        self._go("upload")
+        self._go(start if start in self.screens else "upload")
         self._refresh()
 
     # ------------------------------------------------------------------ construction
@@ -255,7 +258,11 @@ class App:
         self.lang_it.on_click(lambda _b: self.set_language("it"))
         self.langs = w.HBox([self.lang_en, self.lang_it], layout=w.Layout(width="auto", flex="0 0 auto"))
         self.langs.add_class("hs-langs")
-        self.top = w.HBox([self.header, self.langs], layout=full)
+        self.home_btn = self._btn("hs-ghost", "paw")
+        self.home_btn.layout = w.Layout(width="auto", flex="0 0 auto")
+        self.home_btn.on_click(lambda _b: self.consumer.go_home())
+        self.scroll_out = w.Output(layout=w.Layout(width="0px", height="0px", overflow="hidden"))  # runs the scroll-to-top script after a screen change
+        self.top = w.HBox([self.header, self.home_btn, self.langs, self.scroll_out], layout=full)
         self.top.add_class("hs-bar-top")
         # --- upload screen
         self.up_head = w.HTML(layout=full)
@@ -399,11 +406,12 @@ class App:
         self.disc_orig = Disclosure(w, "", "film", lambda: [w.HTML(self._guard("Original video", lambda: self._video_card(self._orig_path(), "vid_orig")))])
         self.disc_charts = Disclosure(w, "", "chart", lambda: [w.HTML(self._guard("Charts", lambda: lite.charts_html(self._need_run(), self.lang)))])
         self.disc_review = Disclosure(w, "", "image", lambda: [w.HTML(self._guard("Review frames", lambda: lite.review_html(self._need_run(), self.lang)))])
+        self.disc_overlay = Disclosure(w, "", "eye", lambda: [w.HTML(self._guard("Landmark overlay", lambda: lite.overlay_card_html(self._need_run(), self.lang)))])
         self.disc_tech = Disclosure(w, "", "terminal", lambda: [w.HTML(self._guard("Technical details", lambda: lite.technical_html(self._need_run(), self.lang, self.result["run_dir"])))])
         self.disc_science = Disclosure(w, "", "flask", lambda: [w.HTML(self._guard("Scientific status", lambda: lite.science_html(self._need_run(), self.lang)))])
-        self.discs = (self.disc_orig, self.disc_charts, self.disc_review, self.disc_tech, self.disc_science)
+        self.discs = (self.disc_orig, self.disc_overlay, self.disc_charts, self.disc_review, self.disc_tech, self.disc_science)
         self.footer = w.HTML(layout=full)
-        self.results_main = w.VBox([self.res_error, self.card_head, self.card_frame, self.card_tiles, self.actions, self.card_video, self.disc_orig.box,
+        self.results_main = w.VBox([self.res_error, self.card_head, self.card_frame, self.card_tiles, self.actions, self.card_video, self.disc_orig.box, self.disc_overlay.box,
                                     self.disc_charts.box, self.disc_review.box, self.disc_tech.box, self.disc_science.box, self.footer], layout=full)
         self.results_main.add_class("hs-stack")
         # in-app report (a second view inside the Results screen, with its own back button; the ZIP stays one tap away)
@@ -541,6 +549,7 @@ class App:
         self.orig_btn.description = tr(L, "act_original")
         self.more.button.description = tr(L, "more_downloads")
         self.disc_orig.button.description = tr(L, "vid_orig")
+        self.disc_overlay.button.description = tr(L, "sec_overlay")
         self.disc_charts.button.description = tr(L, "sec_charts")
         self.disc_review.button.description = tr(L, "sec_review")
         self.disc_tech.button.description = tr(L, "sec_tech")
@@ -566,18 +575,38 @@ class App:
             self._render_history_screen()
         if self.pending is not None:
             self._render_confirm()
+        self.home_btn.description = tr(L, "c_act_home")
+        if getattr(self, "consumer", None) is not None:
+            self.consumer.retext()
 
     # ------------------------------------------------------------------ navigation: exactly one screen at a time
     def _go(self, screen: str) -> None:
         self.screen = screen
         self.root_widget.children = (self.top, self.screens[screen])
+        self._scroll_top()
         try:
+            if screen == "home":
+                self.consumer.render_home()
             if screen == "upload":
                 self._render_history_card()
             elif screen == "history":
                 self._render_history_screen()
         except Exception as ex:  # noqa: BLE001 - a problem reading the history must never block navigation
             self.last_error = ex
+
+    scroll_enabled = False  # only in a real notebook page (launch sets it); unit tests have no browser to scroll
+
+    def _scroll_top(self) -> None:
+        """A new screen starts at its top. On a phone the previous screen's scroll position otherwise leaves the person in the middle of the new one."""
+        if not self.scroll_enabled:
+            return
+        try:
+            from IPython.display import Javascript, display
+            self.scroll_out.clear_output()
+            with self.scroll_out:
+                display(Javascript("try{var a=document.querySelector('.hs-app');if(a){a.scrollIntoView({block:'start'});}window.scrollTo(0,0);}catch(e){}"))
+        except Exception:  # noqa: BLE001 - cosmetic
+            pass
 
     def _results_view(self, which: str) -> None:
         self.screens["results"].children = (self.report_main,) if which == "report" else (self.results_main,)
@@ -893,7 +922,8 @@ class App:
             if not demo and self.adapter_factory is None:  # a real analysis: only now is the heavy engine needed
                 if not self._prepare_engine(ctx):
                     return None
-            conv, _s = self._phase_analyze(source, demo, ctx)
+            with quiet(self.root / "technical.log", "analysis"):  # model-library output is kept for diagnostics, not shown to the owner
+                conv, _s = self._phase_analyze(source, demo, ctx)
             if conv is False:  # analysis failed and was reported on the Upload screen
                 self._go("upload")
                 return None
@@ -922,8 +952,9 @@ class App:
         self.engine_note = True
         self._progress_render()
         try:
-            self.engine.ensure()
-            self.gpu = self.engine.verify_gpu(self.gpu)
+            with quiet(self.root / "technical.log", "engine install / load"):  # pip, torch and CUDA output never reaches the consumer interface
+                self.engine.ensure()
+                self.gpu = self.engine.verify_gpu(self.gpu)
         except Exception as ex:  # noqa: BLE001
             self.engine_note = False
             self._show_error(ex, tr(L, "err_engine", why=str(ex)) if isinstance(ex, EngineError) else None)
@@ -948,6 +979,10 @@ class App:
             self._phase_history(mode)
             self._phase_persist()
             self._phase_render()
+            try:
+                self.consumer.on_analysis_done(self._need_run())  # the animal's representative photograph (cosmetic crop) and the unvalidated automatic line
+            except Exception as ex:  # noqa: BLE001
+                self.last_error = ex
             self._results_view("main")
             self._go("results")
             return self.result
@@ -1380,6 +1415,7 @@ class App:
             self.drive_msg.value = banner("bad", e(tr(L, "drive_fail", why=str(failure))))
         else:
             self.drive_msg.value = banner("ok", e(tr(L, "drive_ok")), "cloud")
+            self.consumer.after_drive()
         self._render_history_card()
 
     @_safe
@@ -1580,7 +1616,7 @@ class App:
 
 def launch(root: Path | str | None = None, repo_ref: str = "", commit: str = "unknown", expected_commit: str = "", adapter_factory=None, show: bool = True,
            native_uploader=None, use_native_upload: bool | None = None, language: str | None = None, language_detector=None, downloader=None,
-           drive_mounter=None, connect_drive: bool = False, gpu: dict | None = None, history: History | None = None) -> App:
+           drive_mounter=None, connect_drive: bool = False, gpu: dict | None = None, history: History | None = None, start: str = "home") -> App:
     """Build the app and display it. Called by the single launch cell."""
     try:  # ipywidgets 8 needs this in Colab; harmless elsewhere
         from google.colab import output
@@ -1592,8 +1628,9 @@ def launch(root: Path | str | None = None, repo_ref: str = "", commit: str = "un
         root = "/content" if Path("/content").exists() else Path.cwd()
     app = App(root, {"repo_ref": repo_ref, "commit": commit, "expected_commit": expected_commit}, adapter_factory, gpu=gpu, native_uploader=native_uploader,
               use_native_upload=use_native_upload, language=language, language_detector=language_detector, downloader=downloader, history=history,
-              drive_mounter=drive_mounter)
+              drive_mounter=drive_mounter, start=start)
     if show:
+        app.scroll_enabled = True
         from IPython.display import Javascript, display
 
         display(app.root_widget)

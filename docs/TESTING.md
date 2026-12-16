@@ -32,3 +32,13 @@ pip install -r requirements-ci.txt && pip install --no-deps -e .
 python -m pytest -q -rs          # -rs lists skips and their reasons
 ```
 Real-inference smoke test (yours, optional; never in CI): see README.
+
+## Round 10 additions
+* `tests/test_consumer.py` (CPU, synthetic): traffic-light semantics (grey default, GREEN only from owner checks, coverage rule, worst-of, staleness, automated forced to
+  GREY, no engine validated, health package has no model/confidence dependency), knowledge base sourcing and bilingual completeness, no health-claim wording, landmark
+  schema, profile/diary persistence and path safety, zoom geometry, home/check-in/diary/profile flows in both languages, Drive persistence across sessions, expert
+  section, clean photo vs overlay, metric denominators, log capture (stdout, stderr, C-level fd, logging, warnings).
+* `tests/browser/test_consumer_browser.py` (headless Chrome through Voilà): fit and contrast at 320/390/430 px, ten areas visible, check-in to green and red, diary,
+  expert section and Home, scroll to top.
+* **NOT verified:** real iPhone Safari, Colab's output frame and scrolling, real Google Drive, real DeepLabCut inference, veterinary review of the knowledge base,
+  user timing of the ten-second goal.

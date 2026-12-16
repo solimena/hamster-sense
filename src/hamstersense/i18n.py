@@ -388,3 +388,8 @@ def detect_language(detector: Callable[[], str | None] | None = None) -> tuple[s
 
 def e(x) -> str:
     return html.escape(str(x))
+
+
+from hamstersense.i18n_consumer import STRINGS as _CONSUMER_STRINGS  # noqa: E402
+
+_S.update(_CONSUMER_STRINGS)

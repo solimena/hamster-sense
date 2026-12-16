@@ -55,7 +55,7 @@ def kernel_cell(root: Path, mode: str = "blob", clip: Path | None = None) -> str
         + patch +
         "def _boom():\n    raise RuntimeError('simulated: the Colab file chooser is not available')\n"
         f"APP = A.launch(root=_root, repo_ref='test', commit='c'*40, expected_commit='c'*40, adapter_factory=lambda s, g: VisualAdapter({delay}),\n"
-        f"               native_uploader={native}, use_native_upload={use_native}, {lang} gpu={gpu}, history=_hist)\n"
+        f"               native_uploader={native}, use_native_upload={use_native}, {lang} gpu={gpu}, history=_hist, start={('home' if 'home' in t else 'upload')!r})\n"
     )
 
 

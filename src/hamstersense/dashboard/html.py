@@ -55,12 +55,24 @@ def concepts_html() -> str:
             f'<div class="note"><b>Model confidence</b> (the line charts): {esc(D.MODEL_CONFIDENCE_NOTE)}</div>')
 
 
+def _denominator_text(run: D.RunData) -> str:
+    d = D.denominators(run)
+    if not d["cells"]:
+        return "no landmark readings"
+    txt = (f"{d['raw_cells']} of {d['cells']} landmark readings ({d['frames']} frames x {d['landmarks']} landmarks, "
+           f"{_pct(d['fraction_of_cells'])}) have a raw value")
+    if d["tail_landmarks"]:
+        txt += (f"; without the {d['tail_landmarks']} tail landmarks: {d['raw_body_cells']} of {d['body_cells']} ({_pct(d['fraction_of_body_cells'])}). "
+                "A share of readings is not the share of frames in which the animal was found")
+    return txt
+
+
 def measures_html(run: D.RunData) -> str:
     """The four measures side by side, never merged into one number."""
     m = D.measures(run)
     rows = [
         ("1. Raw detection coverage", f"{_pct(m['raw']['fraction_of_frames'])} of frames ({m['raw']['frames_with_any']} of {m['frames']}) have at least one raw keypoint; "
-                                       f"{_pct(m['raw']['fraction_of_cells'])} of all landmark cells have a raw value"),
+                                       f"{_denominator_text(run)}"),
         (f"2. Confidence-threshold coverage (threshold {m['threshold']}, not lowered)",
          f"{_pct(m['threshold_coverage']['fraction_of_frames'])} of frames ({m['threshold_coverage']['frames_with_any']} of {m['frames']}) have a keypoint at/above the threshold; "
          f"{_pct(m['threshold_coverage']['fraction_of_raw_cells'])} of raw values" + (" (exploratory: unsupported view)" if m["threshold_coverage"]["exploratory"] else "")),

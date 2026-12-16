@@ -182,6 +182,28 @@ def coverage_table(run: RunData) -> list[dict]:
     return out
 
 
+def _is_tail(name: str) -> bool:
+    return str(name).startswith("tail")
+
+
+def denominators(run: RunData) -> dict:
+    """Explicit denominators for the coverage numbers, so a percentage can never be read against the wrong base.
+    ``cells`` = frames x landmarks (every landmark of the model, tail landmarks included); the body-only variant excludes tail landmarks."""
+    lms = list(run.landmarks)
+    body = [lm for lm in lms if not _is_tail(lm)]
+    n = run.n_frames
+    raw_all = raw_body = 0
+    for r in run.pose:
+        if r["x_px"] is not None and r["confidence"] is not None:
+            raw_all += 1
+            if not _is_tail(r["landmark"]):
+                raw_body += 1
+    return {"frames": n, "landmarks": len(lms), "tail_landmarks": len(lms) - len(body), "cells": n * len(lms), "body_cells": n * len(body),
+            "raw_cells": raw_all, "raw_body_cells": raw_body,
+            "fraction_of_cells": (raw_all / (n * len(lms)) if n and lms else None),
+            "fraction_of_body_cells": (raw_body / (n * len(body)) if n and body else None)}
+
+
 def measures(run: RunData) -> dict:
     """The four things that must never be conflated, computed from the exported rows (so older run folders work too)."""
     th = run.pipeline_threshold

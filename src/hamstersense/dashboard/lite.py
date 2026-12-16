@@ -7,6 +7,8 @@ health, pain, activity or behaviour. The four measures are always shown separate
 
 from __future__ import annotations
 
+import base64
+
 from pathlib import Path
 
 from hamstersense.dashboard import data as D
@@ -69,17 +71,49 @@ def not_accuracy_html(lang: str, timing_note: str | None) -> str:
     return f'<div class="hs-tag">{icon("shield", 16)}<span>{e(tr(lang, "rs_not_accuracy"))}</span></div>{t}'
 
 
+def _best_rows(run: D.RunData, bf: dict) -> list[dict]:
+    return [r for r in run.pose if r["frame_index"] == bf["frame_index"]]
+
+
 def frame_card_html(run: D.RunData, lang: str) -> str:
-    """The representative annotated frame (JPEG preview; the full-size PNG is in the ZIP). Raises nothing for a missing frame: says so."""
+    """The representative photograph of the animal: the CLEAN frame, automatically zoomed on the animal, with no landmark labels and no technical
+    caption on the picture. The landmark overlay is in the expert section (``overlay_card_html``). Raises nothing for a missing frame: says so."""
+    import cv2
+
+    from hamstersense.report.zoom import zoom_to_animal
     bf = D.best_frame(run)
     head = f'<div class="hs-h2" style="margin-bottom:8px">{e(tr(lang, "rs_frame_title"))}</div>'
-    if bf is None or bf["overlay"] is None:
+    if bf is None or (bf["raw"] is None and bf["overlay"] is None):
         return head + banner("info", e(tr(lang, "rs_frame_none")))
-    b = H._thumb_b64(bf["overlay"], 960)
+    img = cv2.imread(str(bf["raw"])) if bf["raw"] is not None else None
+    if img is None:  # no clean frame stored: fall back to the overlay picture rather than showing nothing
+        b = H._thumb_b64(bf["overlay"], 960)
+        return head + f'<div class="hs-media"><img alt="{e(tr(lang, "rs_frame_title"))}" src="data:image/jpeg;base64,{b}"></div>'
+    crop, _info = zoom_to_animal(img, _best_rows(run, bf))
+    ok, buf = cv2.imencode(".jpg", crop, [cv2.IMWRITE_JPEG_QUALITY, 88])
+    b = base64.b64encode(buf.tobytes()).decode() if ok else H._thumb_b64(bf["raw"], 960)
     t = run.timestamps[bf["frame_index"]] if bf["frame_index"] < len(run.timestamps) else None
-    cap = tr(lang, "rs_frame_caption", i=bf["frame_index"], t=(f" ({t:.2f} s)" if t is not None else ""), n=bf["raw_keypoints"], h=bf["raw_keypoints_at_or_above_threshold"])
-    return (head + f'<div class="hs-media"><img alt="{e(tr(lang, "rs_frame_title"))}" src="data:image/jpeg;base64,{b}"></div>'
-            f'<div class="hs-cap">{e(cap)}</div><div class="hs-cap">{e(tr(lang, "rs_frame_legend"))}</div>')
+    cap = tr(lang, "rs_frame_plain", t=(f"{t:.1f} s" if t is not None else f"#{bf['frame_index']}"))
+    return head + f'<div class="hs-media"><img alt="{e(tr(lang, "rs_frame_title"))}" src="data:image/jpeg;base64,{b}"></div><div class="hs-cap">{e(cap)}</div>'
+
+
+def overlay_card_html(run: D.RunData, lang: str) -> str:
+    """EXPERT section: the unzoomed frame with the raw landmark markers (no names, no caption on the picture; legend and counts below it)."""
+    import cv2
+
+    from hamstersense.report.overlay import draw_overlay
+    bf = D.best_frame(run)
+    if bf is None or bf["raw"] is None:
+        return banner("info", e(tr(lang, "rs_frame_none")))
+    img = cv2.imread(str(bf["raw"]))
+    if img is None:
+        return banner("info", e(tr(lang, "rs_frame_failed")))
+    ov = draw_overlay(img, _best_rows(run, bf), "", run.pipeline_threshold, names=False)
+    ok, buf = cv2.imencode(".jpg", ov, [cv2.IMWRITE_JPEG_QUALITY, 85])
+    b = base64.b64encode(buf.tobytes()).decode()
+    cap = tr(lang, "rs_frame_caption", i=bf["frame_index"], t="", n=bf["raw_keypoints"], h=bf["raw_keypoints_at_or_above_threshold"])
+    return (f'<div class="hs-media"><img alt="overlay" src="data:image/jpeg;base64,{b}"></div><div class="hs-cap">{e(cap)}</div>'
+            f'<div class="hs-cap">{e(tr(lang, "rs_frame_legend"))}</div>')
 
 
 def coverage_bars_html(run: D.RunData, lang: str) -> str:

@@ -13,3 +13,25 @@ Report per-landmark median/90th percentile pixel error and normalized error (bod
 
 ## Later validation
 Motion metrics: synthetic known paths, calibrated fixed camera, comparison with manually tracked trajectories. Behaviour: held-out video segments, per-class precision/recall and unknown class. Respiration: independently manually counted visible breathing cycles in resting clips, error and rejected-window rate; no forced respiratory tests. Baseline: initial 7–14 days only if coverage adequate, stratify by circadian period and setup, distinguish absence/occlusion from rest, test false alerts on normal held-out sessions. No claim of clinical sensitivity/specificity without independent veterinary validation.
+
+## Round 10: validation status per health domain
+
+| Domain | Owner-reported rules (veterinary sources, unreviewed) | Automated indicator | Validated measurement |
+|---|---|---|---|
+| Mobility and gait | yes | none (GREY) | none |
+| Posture and balance | yes | none (GREY) | none |
+| Respiratory patterns | yes | none (GREY) | none |
+| Activity and resting patterns | yes | none (GREY) | none |
+| Eyes, ears, face | yes | none (GREY) | none |
+| Coat and condition | yes | none (GREY) | none |
+| Feeding and hydration | yes | none (GREY) | none |
+| Weight evolution | owner weights vs personal baseline (parameters unreviewed) | none (GREY) | none |
+| Behavioural changes | yes | none (GREY) | none |
+| Elimination habits | yes | none (GREY) | none |
+
+Entry criteria for removing GREY from an automated indicator: (1) a hamster-specific model with a documented licence; (2) annotated held-out animals and
+independent annotation; (3) per-measurement error against a reference; (4) a written limitation of the camera view; (5) review of the user-facing wording.
+No such evidence exists today. The mouse baseline has not been validated on hamsters.
+
+Veterinary knowledge base: sources and retrieval date are in `health/knowledge.py` (MSD/Merck Veterinary Manual pet-owner pages, Chewy education pages
+written with exotic-vet input, Wood Green). Urgency classes (RED/YELLOW) are a product decision from that wording. **Not reviewed by a veterinarian.**

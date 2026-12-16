@@ -160,7 +160,7 @@ def test_screens_replace_each_other_and_are_never_stacked(tmp_path):
         app._go(name)
         kids = app.root_widget.children
         assert len(kids) == 2 and kids[0] is app.top and kids[1] is app.screens[name]  # the bar + exactly one screen
-    assert len({id(app.screens[k]) for k in app.screens}) == 5  # upload, processing, results, confirm, history
+    assert len({id(app.screens[k]) for k in app.screens}) == 9  # upload, processing, results, confirm, history + home, animal, checkin, diary
     assert not set(map(id, walk(app.screens["upload"]))) & set(map(id, walk(app.screens["processing"])))
     assert id(app.progress) not in {id(x) for x in walk(app.screens["upload"])} | {id(x) for x in walk(app.screens["results"])}
 

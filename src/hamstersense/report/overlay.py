@@ -113,8 +113,9 @@ def draw_overlay(img: np.ndarray, frame_rows: list[dict], label: str, threshold:
         if names:
             cv2.putText(out, str(r["landmark"]), (c[0] + rad + 2, c[1] - rad), cv2.FONT_HERSHEY_SIMPLEX, 0.38 * k, (0, 0, 0), th + 2, cv2.LINE_AA)
             cv2.putText(out, str(r["landmark"]), (c[0] + rad + 2, c[1] - rad), cv2.FONT_HERSHEY_SIMPLEX, 0.38 * k, (255, 255, 255), th, cv2.LINE_AA)
-    cv2.putText(out, label, (6, int(16 * k)), cv2.FONT_HERSHEY_SIMPLEX, 0.45 * k, (0, 0, 0), th + 2, cv2.LINE_AA)
-    cv2.putText(out, label, (6, int(16 * k)), cv2.FONT_HERSHEY_SIMPLEX, 0.45 * k, (255, 255, 255), th, cv2.LINE_AA)
+    if label:  # an empty label draws no caption (the consumer preview has no text on the picture)
+        cv2.putText(out, label, (6, int(16 * k)), cv2.FONT_HERSHEY_SIMPLEX, 0.45 * k, (0, 0, 0), th + 2, cv2.LINE_AA)
+        cv2.putText(out, label, (6, int(16 * k)), cv2.FONT_HERSHEY_SIMPLEX, 0.45 * k, (255, 255, 255), th, cv2.LINE_AA)
     return out
 
 
