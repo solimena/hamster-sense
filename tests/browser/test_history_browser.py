@@ -7,6 +7,8 @@ NOT covered: the real Google Drive mount and its permission window, iOS Safari, 
 """
 
 import re
+
+from playwright.sync_api import expect
 import zipfile
 
 import pytest
@@ -186,7 +188,7 @@ def test_history_screen_lists_exports_and_deletes_with_a_confirmation(browser, s
         wait_results(page)
         btn(page, "Saved analyses").click()
         page.wait_for_selector("text=Saved analyses (2)")
-        assert page.locator(".hs-app button", has_text=re.compile("^Open$")).count() == 2
+        expect(page.locator(".hs-app button", has_text=re.compile("^Open$"))).to_have_count(2, timeout=30_000)  # rows are drawn after the heading
         assert_fits(page, "history screen")
         with page.expect_download(timeout=60_000) as dl:
             page.locator(".hs-app button", has_text=re.compile("^ZIP$")).first.click()
@@ -200,11 +202,12 @@ def test_history_screen_lists_exports_and_deletes_with_a_confirmation(browser, s
         assert_fits(page, "delete confirmation")
         btn(page, "Keep it").click()
         page.wait_for_timeout(300)
-        assert page.locator(".hs-app button", has_text=re.compile("^Open$")).count() == 2  # nothing was deleted
+        expect(page.locator(".hs-app button", has_text=re.compile("^Open$"))).to_have_count(2, timeout=30_000)  # nothing was deleted
         page.locator(".hs-app button", has_text=re.compile("^Delete$")).first.click()
         btn(page, "Yes, delete").click()
         page.wait_for_selector("text=Deleted from your history")
-        assert page.locator(".hs-app button", has_text=re.compile("^Open$")).count() == 1 and "Saved analyses (1)" in inner(page)
+        expect(page.locator(".hs-app button", has_text=re.compile("^Open$"))).to_have_count(1, timeout=30_000)
+        assert "Saved analyses (1)" in inner(page)
         page.locator(".hs-app button", has_text=re.compile("^Open$")).first.click()
         page.wait_for_selector(".hs-app .hs-tiles")
         assert "Nothing was analysed again" in inner(page)
